@@ -3,7 +3,7 @@
  * audit filters). Coded against the contract; only uses the shared `ApiClient`.
  */
 import { seg, type ApiClient, type CatalogSort, type I18nText, type Paginated } from '@24goods/shared'
-import type { AdminSiteV4, ChannelCfg, QuickQuestions, RateLimitCfg } from './api-v4'
+import type { AdminSiteV4, ChannelCfg, HoldAction, QuickQuestions, RateLimitCfg } from './api-v4'
 import type { AdminOrder, Order } from '@24goods/shared'
 import type { AdminProductV3 } from './api-v3'
 import type { AdminProductV4, ContentImage } from './api-v4'
@@ -388,7 +388,16 @@ export interface OrderV5Fields {
   unresolved_attempts?: { id: string; status: string; created_at: string }[]
   /** #72 B2: why a manual_review order is held, and whether a payment is recorded. */
   /** `job_id`: a supplier order held after its procurement job failed is released there */
-  hold?: { reason: string | null; by: string | null; has_payment: boolean; job_id?: string | null }
+  hold?: {
+    reason: string | null
+    by: string | null
+    has_payment: boolean
+    job_id?: string | null
+    /** ADR-058: the release-hold outcomes the server would take (a hint; it re-checks). */
+    actions?: HoldAction[]
+    /** ADR-058: the recorded payment differs from the order amount (a staff price change). */
+    paid_differs?: boolean
+  }
 }
 export type AdminOrderV5 = AdminOrder & Partial<OrderV5Fields>
 export type OrderDetailV5 = Order & Partial<OrderV5Fields>

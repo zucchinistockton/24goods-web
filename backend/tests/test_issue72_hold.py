@@ -64,6 +64,8 @@ async def test_held_without_payment_can_be_closed_after_unpaid_requery(env, gw):
         "by": "gateway",
         "has_payment": False,
         "job_id": None,  # no procurement job: released here, not in a supplier job
+        "actions": ["close"],  # ADR-058: nothing was paid, so close is the only exit
+        "paid_differs": False,
     }
     # the gateway now says unpaid: the close goes through, stock comes back
     gw.paid.pop(o["order_no"])

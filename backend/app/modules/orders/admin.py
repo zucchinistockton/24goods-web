@@ -6,18 +6,23 @@ import uuid
 from datetime import datetime, timezone
 from typing import Any
 
-from sqlalchemy import func, or_, select
+from sqlalchemy import func, insert, or_, select
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.audit import audit
+from app.core.cardvault import CardContext
+from app.core.config import Settings
 from app.core.deps import Page
-from app.core.errors import AlreadyPaid, InvalidState, NotFound, OutOfStock, Validation
+from app.core.errors import AlreadyPaid, Conflict, InvalidState, NotFound, OutOfStock, Validation
 from app.core.money import MoneyError, fmt, parse_amount
 from app.core.resources import Resources
 from app.core.scoped import get_scoped
 from app.core.settings_v5 import section
 from app.models import (
     Attachment,
+    AuditLog,
+    CardStock,
     Checkout,
     Message,
     Order,
@@ -28,6 +33,7 @@ from app.models import (
     ProcurementJob,
     Product,
     ProductVariant,
+    SmsSession,
     User,
 )
 from app.modules.aftersales import service as aftersales_svc
@@ -51,9 +57,27 @@ from app.modules.orders.service import (
     reserved_auto_stock,
 )
 from app.modules.payments.channels import fee_whole, split_amount
-from app.modules.payments.settle import apply_sold, lock_checkout, payment_for_order, sold_keys
+from app.modules.payments.settle import (
+    apply_sold,
+    lock_checkout,
+    payment_for_order,
+    post_payment_ledger,
+    sold_keys,
+)
 from app.modules.promo import service as promo_svc
 from app.procurement.engine import close_order_jobs
+
+# Attempts a buyer may still be paying: a staff price change while one is open lands a payment
+# of the OLD price in manual_review (amount_changed), so the change asks for a confirmation.
+OPEN_PAYMENT_STATES = ("preparing", "ready", "unknown")
+# Holds of a supplier-sourced order that never became ``paid`` (so no procurement job or SMS
+# session exists yet): releasing it emits exactly one ``order.paid`` into procurement.
+UPSTREAM_RELEASABLE_HOLDS = ("late_payment", "amount_changed", "amount_mismatch")
+# Holds for money that differs from the order (EPay / reconcile: amount_changed, BEpusdt:
+# amount_mismatch); "accept the paid amount" may restore the price before a staff change.
+PRICE_HOLDS = ("amount_changed", "amount_mismatch")
+# An SMS session that can no longer hand out a code: staff may hand the order over by hand.
+SMS_SESSION_DONE = ("failed",)
 
 
 async def lock_order(db: AsyncSession, order_id: uuid.UUID, tenant_id: uuid.UUID) -> Order:
@@ -136,6 +160,7 @@ async def change_price(
     agent: User,
     ip: str | None,
     remove_markup: bool = False,
+    confirm_open_payment: bool = False,
 ) -> tuple[Order, Message | None]:
     try:
         new_minor = parse_amount(amount)
@@ -168,8 +193,28 @@ async def change_price(
     # read BEFORE the order is touched: a query autoflushes, and a half-updated row breaks the
     # amount CHECK (subtotal - discount + fee)
     whole = fee_whole(await tenant_settings(db, order.tenant_id))
+    # issue #131 (production 2026-12-03): repriced 16 s after the QR was issued, the buyer paid
+    # the OLD amount 16 s later and the order was held (amount_changed). Staff confirm first.
+    now = datetime.now(timezone.utc)
+    open_payment = bool(
+        await db.scalar(
+            select(func.count())
+            .select_from(PaymentAttempt)
+            .where(
+                PaymentAttempt.tenant_id == order.tenant_id,
+                PaymentAttempt.local_ref == order.order_no,
+                PaymentAttempt.status.in_(OPEN_PAYMENT_STATES),
+                or_(PaymentAttempt.expires_at.is_(None), PaymentAttempt.expires_at > now),
+            )
+        )
+    )
+    if open_payment and not confirm_open_payment:
+        raise Conflict(
+            "The buyer has an open payment for the current price", code="reprice_open_payment"
+        )
     before = snapshot(order)
     old_discount, old_markup = order.discount_minor, order.reseller_markup_minor
+    old_subtotal, old_fee = order.subtotal_minor, order.fee_minor
     if order.promo_code_id is not None or old_discount > 0:
         # the staff price replaces the promo: reserved -> released (-used_count)
         await promo_svc.release(db, order_id=order.id, tenant_id=order.tenant_id, expect=True)
@@ -214,6 +259,10 @@ async def change_price(
             "old_markup_minor": old_markup,
             "new_markup_minor": order.reseller_markup_minor,
             "remove_markup": remove_markup,
+            # the exact old parts: "accept the paid amount" restores them (_revert_to_paid_price)
+            "old_subtotal_minor": old_subtotal,
+            "old_fee_minor": old_fee,
+            "open_payment": open_payment,
         },
     )
     msg = await post_system(
@@ -369,7 +418,7 @@ async def requeue_delivery(
     return order, msg
 
 
-HOLD_OUTCOMES = ("accept", "close")
+HOLD_OUTCOMES = ("accept", "close", "deliver")
 
 
 async def hold_reason(db: AsyncSession, order: Order) -> tuple[str | None, str | None]:
@@ -391,6 +440,15 @@ async def _verified_payment(db: AsyncSession, order: Order) -> Payment:
     """Same evidence rule as ``requeue_delivery``: never infer payment from the status."""
     pay = await payment_for_order(db, order)
     if (
+        pay is not None
+        and pay.status == "succeeded"
+        and pay.currency == order.currency
+        and pay.amount_minor < order.amount_minor
+    ):
+        # paid less than the order says (a QR of the price before a staff change): the console
+        # offers "accept the paid amount" (restore that price) or a refund (issue #131)
+        raise InvalidState("The payment is below the order amount", code="payment_below_amount")
+    if (
         pay is None
         or pay.status != "succeeded"
         or pay.currency != order.currency
@@ -411,49 +469,168 @@ async def release_hold(
     reason: str,
     agent: User,
     ip: str | None,
+    *,
+    text: str | None = None,
+    accept_paid_amount: bool = False,
 ) -> tuple[Order, Message | None]:
     """#72 B2: the exit from ``manual_review``.
 
     - ``accept``: a verified payment covers the order -> auto-card goes back on the delivery
       queue (``requeue_delivery``), anything else becomes ``paid`` (manual stock re-reserved
       under the product lock, refused if none is left) so staff can deliver it.
+    - ``deliver`` (issue #131): a held SMS-code order whose session failed is handed over by
+      hand: the code staff got themselves (``text``) is sealed into ``card_stock`` and leaves
+      through ``procure.fulfilled`` like an automatic one (the worker delivers it).
     - ``close``: only when NO payment is recorded for the payable AND a fresh gateway re-query
       of every attempt says unpaid / not found (anything unresolved -> 503, a paid answer is
       settled and the close refused) -> ``cancelled``, stock and promo released. A checkout
       closes as a whole, like a cancel.
+
+    ``accept_paid_amount`` (accept, issue #131): an ``amount_changed`` hold whose payment equals
+    the price before the last staff change gets that exact price back first.
     """
     clean = (reason or "").strip()
     if not clean:
         raise Validation("A reason is required")
     clean = clean[:200]
     if outcome == "accept":
-        return await _accept_held(db, order_id, clean, agent, ip)
+        return await _accept_held(db, res.settings, order_id, clean, agent, ip, accept_paid_amount)
+    if outcome == "deliver":
+        return await _deliver_held(db, res, order_id, clean, text, agent, ip)
     if outcome == "close":
         return await _close_held(db, res, order_id, clean, agent, ip)
     raise Validation("Unknown outcome")
 
 
+async def _sms_session_state(db: AsyncSession, order: Order) -> str | None:
+    return await db.scalar(
+        select(SmsSession.state).where(
+            SmsSession.tenant_id == order.tenant_id, SmsSession.order_id == order.id
+        )
+    )
+
+
+async def _revert_to_paid_price(
+    db: AsyncSession, settings: Settings, order: Order, agent: User, ip: str | None
+) -> None:
+    """Issue #131: the buyer paid the QR of the price BEFORE the last staff change. Restore that
+    exact price (subtotal, fee, markup as recorded by ``change_price``) so the recorded payment
+    covers the order, then book the payment ledger that settle skipped for the mismatched
+    amount. Refused unless the payment equals that old total; a promo discount that the change
+    released, or a change recorded before the parts were kept, means a refund."""
+    pay = await payment_for_order(db, order)
+    if (
+        pay is not None
+        and pay.status == "succeeded"
+        and pay.currency == order.currency
+        and pay.amount_minor == order.amount_minor
+    ):
+        return  # the payment already matches the order: nothing to restore
+    ev = await db.scalar(
+        select(AuditLog)
+        .where(
+            AuditLog.tenant_id == order.tenant_id,
+            AuditLog.action == "order.price_changed",
+            AuditLog.target == f"order:{order.id}",
+        )
+        .order_by(AuditLog.id.desc())
+        .limit(1)
+    )
+    old_total = (ev.before or {}).get("amount_minor") if ev is not None else None
+    if (
+        pay is None
+        or pay.status != "succeeded"
+        or pay.checkout_id is not None  # a cart payment covers several orders: never per order
+        or pay.currency != order.currency
+        or old_total is None
+        or pay.amount_minor != old_total
+    ):
+        raise InvalidState(
+            "The payment does not match the price before the last change",
+            code="revert_amount_mismatch",
+        )
+    d = (ev.detail or {}) if ev is not None else {}
+    sub, fee = d.get("old_subtotal_minor"), d.get("old_fee_minor")
+    discount, markup = int(d.get("old_discount_minor") or 0), int(d.get("old_markup_minor") or 0)
+    if discount > 0:
+        raise InvalidState("The old price used a promo code; refund instead", code="revert_promo")
+    if not isinstance(sub, int) or not isinstance(fee, int) or sub + fee != old_total:
+        raise InvalidState(
+            "The price before the change is not known exactly; refund instead",
+            code="revert_parts_unknown",
+        )
+    before = snapshot(order)
+    order.subtotal_minor = sub
+    order.fee_minor = fee
+    order.discount_minor = 0
+    order.reseller_markup_minor = min(markup, sub)
+    order.amount_minor = old_total
+    order.version += 1
+    await add_event(
+        db,
+        order,
+        order.status,
+        order.status,
+        actor_id=agent.id,
+        reason=f"price_reverted {fmt(before['amount_minor'])} -> {fmt(old_total)}: paid before"
+        " the change",
+    )
+    await audit(
+        db,
+        tenant_id=order.tenant_id,
+        action="order.price_reverted",
+        actor_id=agent.id,
+        actor_role=agent.role,
+        target=f"order:{order.id}",
+        before=before,
+        after=snapshot(order),
+        ip=ip,
+        detail={"price_change_audit_id": ev.id if ev else None, "paid_minor": pay.amount_minor},
+        severity="warning",
+    )
+    if not await aftersales_svc._has_open_ledger(db, order):
+        # settle records a mismatched payment WITHOUT ledger lines; now the amounts agree
+        await post_payment_ledger(db, settings, order, pay.channel)
+
+
 async def _accept_held(
-    db: AsyncSession, order_id: uuid.UUID, reason: str, agent: User, ip: str | None
+    db: AsyncSession,
+    settings: Settings,
+    order_id: uuid.UUID,
+    reason: str,
+    agent: User,
+    ip: str | None,
+    accept_paid_amount: bool = False,
 ) -> tuple[Order, Message | None]:
     order = await lock_for_release(db, order_id, agent.tenant_id)
     if order.status != "manual_review":
         raise InvalidState("Only an order held for review can be released")
     if order.kind == "reseller_signup":
         raise InvalidState("A held sign-up order cannot be released here; refund it instead")
+    held, _by = await hold_reason(db, order)
     if order.delivery_mode in UPSTREAM_MODES:
         # an order that already has procurement jobs is decided there (retry / switch source /
-        # fulfil manually, review-v12). An order held ONLY because its payment arrived late has
-        # none (L3 of the M2 payment audit, issue #54 F4): staff release it into procurement
-        # below, which emits exactly one ``order.paid`` (the order row is locked, the status
-        # moves once, and procurement creates its jobs only for a ``paid`` order).
-        held, _by = await hold_reason(db, order)
+        # fulfil manually, review-v12). An order held BEFORE it ever became paid (its payment
+        # arrived late, L3 of the M2 payment audit / issue #54 F4, or it paid a price that a
+        # staff change replaced, issue #131) has no job and no SMS session yet: staff release
+        # it into procurement below, which emits exactly one ``order.paid`` (the order row is
+        # locked, the status moves once, procurement acts only on a ``paid`` order).
         jobs = await db.scalar(
             select(func.count())
             .select_from(ProcurementJob)
             .where(ProcurementJob.tenant_id == order.tenant_id, ProcurementJob.order_id == order.id)
         )
-        if held != "late_payment" or int(jobs or 0) > 0:
+        sms_started = (
+            order.delivery_mode == "upstream_sms"
+            and await _sms_session_state(db, order) is not None
+        )
+        if held not in UPSTREAM_RELEASABLE_HOLDS or int(jobs or 0) > 0 or sms_started:
+            if order.delivery_mode == "upstream_sms":
+                # no procurement job behind an SMS order: hand it over by hand or refund it
+                raise InvalidState(
+                    "Hand this SMS order over by hand or refund it",
+                    code="sms_hold_deliver_or_refund",
+                )
             raise InvalidState(
                 "Release supplier-sourced orders through their procurement jobs",
                 code="use_procurement_actions",
@@ -462,6 +639,8 @@ async def _accept_held(
         # direct order whose session was swept while it was expired waits for the buyer's new
         # session in procurement (``credential_missing``) and nothing is bought without it
         await halfcheck.order_gate(db, order)
+    if accept_paid_amount and held in PRICE_HOLDS:
+        await _revert_to_paid_price(db, settings, order, agent, ip)
     pay = await _verified_payment(db, order)
     # #72 audit M3: count the sale from state (never entered ``paid`` before), for every mode
     count_sale = order.product_id is not None and not await _sale_counted(db, order)
@@ -470,7 +649,7 @@ async def _accept_held(
             assert order.product_id is not None
             await apply_sold(db, {k: order.qty for k in sold_keys(order)})
         return await requeue_delivery(db, order_id, agent, ip, reason=reason)
-    held_reason, _held_by = await hold_reason(db, order)
+    held_reason = held
     before = snapshot(order)
     if (
         order.kind == "goods"
@@ -541,6 +720,120 @@ async def _accept_held(
     )
     await db.commit()
     return order, msg
+
+
+async def _deliver_held(
+    db: AsyncSession,
+    res: Resources,
+    order_id: uuid.UUID,
+    reason: str,
+    text: str | None,
+    agent: User,
+    ip: str | None,
+) -> tuple[Order, Message | None]:
+    """Issue #131 / ADR-057: an SMS-code order held because its session failed (no code
+    arrived) is handed over by hand instead of refunded. The code is sealed with the vault
+    PUBLIC key into ``card_stock`` as sold to the order (never stored, logged or audited in
+    clear, AGENTS §1.1) and ``procure.fulfilled`` lets the delivery worker deliver it from the
+    hold, exactly as it does for a late automatic code. The order is never ``paid`` meanwhile,
+    so the buyer cannot start a second number."""
+    code = (text or "").strip()
+    if not (4 <= len(code) <= 256) or not code.isprintable():
+        raise Validation("That is not a valid code", code="bad_code")
+    order = await lock_for_release(db, order_id, agent.tenant_id)
+    if order.status != "manual_review":
+        raise InvalidState("Only an order held for review can be released")
+    if order.kind != "goods" or order.delivery_mode != "upstream_sms" or order.product_id is None:
+        raise InvalidState("Only a held SMS-code order is handed over here", code="deliver_not_sms")
+    held, _by = await hold_reason(db, order)
+    if held != "procurement_failed" or await _sms_session_state(db, order) not in SMS_SESSION_DONE:
+        raise InvalidState(
+            "Only an SMS order whose session failed is handed over by hand",
+            code="sms_session_open",
+        )
+    pay = await _verified_payment(db, order)
+    pending = await db.scalar(
+        select(func.count(CardStock.id)).where(
+            CardStock.tenant_id == order.tenant_id,
+            CardStock.order_id == order.id,
+            CardStock.status == "sold",
+        )
+    )
+    if pending:  # a code is already bound to this order (handed over, the worker is on it)
+        raise Conflict("This order already has its code", code="already_fulfilled")
+    sealer = res.sealer
+    card_id = uuid.uuid4()
+    tid = str(order.tenant_id)
+    values = {
+        "id": card_id,
+        "tenant_id": order.tenant_id,
+        "product_id": order.product_id,
+        "variant_id": order.variant_id,
+        "blob": sealer.seal(code, CardContext(tid, str(order.product_id), str(card_id))),
+        # like the engine's SMS code: never derived from the code (6 digits are brute-forceable)
+        "fingerprint": sealer.card_fingerprint(tid, f"sms:manual:{order.id}"),
+        "lookup_fp": None,
+        "kid": sealer.active_kid,
+        "status": "sold",
+        "order_id": order.id,
+        "created_by": agent.id,
+    }
+    del code
+    try:
+        async with db.begin_nested():
+            await db.execute(insert(CardStock.__table__).values(**values))
+    except IntegrityError:
+        raise Conflict("This order already has its code", code="already_fulfilled") from None
+    finally:
+        values.clear()
+    db.add(
+        Outbox(
+            tenant_id=order.tenant_id,
+            topic="procure.fulfilled",
+            key=f"fulfilled:{order.id}:sms:hand",
+            payload={"order_id": str(order.id), "card_stock_ids": [str(card_id)]},
+        )
+    )
+    await audit(  # who handed over a code, never the code
+        db,
+        tenant_id=order.tenant_id,
+        action="order.hold_released",
+        actor_id=agent.id,
+        actor_role=agent.role,
+        target=f"order:{order.id}",
+        before=snapshot(order),
+        after=snapshot(order),  # the worker moves it to delivered
+        ip=ip,
+        detail={
+            "outcome": "deliver",
+            "reason": reason,
+            "hold_reason": held,
+            "payment_id": str(pay.id),
+            "card_stock_id": str(card_id),
+        },
+        severity="warning",
+    )
+    await db.commit()
+    return order, None
+
+
+def _hold_actions(
+    order: Order, reason: str | None, pay: Payment | None, has_job: bool, sms_state: str | None
+) -> list[str]:
+    """Which ``release_hold`` outcomes apply to a held order (mirrors the checks above): close
+    only without a recorded payment, accept / deliver only with one."""
+    if order.kind == "reseller_signup":
+        return []
+    if pay is None:
+        return ["close"]
+    if order.delivery_mode not in UPSTREAM_MODES:
+        return ["accept"]
+    if has_job:
+        return []  # released through the procurement job
+    if order.delivery_mode == "upstream_sms" and sms_state is not None:
+        ok = reason == "procurement_failed" and sms_state in SMS_SESSION_DONE
+        return ["deliver"] if ok else []
+    return ["accept"] if reason in UPSTREAM_RELEASABLE_HOLDS else []
 
 
 async def _group_has_payment(db: AsyncSession, co: Checkout | None, orders: list[Order]) -> bool:
@@ -857,11 +1150,20 @@ async def order_detail(
             .order_by(ProcurementJob.created_at.desc())
             .limit(1)
         )
+        sms_state = (
+            await _sms_session_state(db, order) if order.delivery_mode == "upstream_sms" else None
+        )
         view["hold"] = {
             "reason": reason,
             "by": by,
             "has_payment": pay is not None,
             "job_id": str(job_id) if job_id else None,
+            # the exits release_hold would take (a hint for the console; the server re-checks)
+            "actions": _hold_actions(order, reason, pay, job_id is not None, sms_state),
+            # issue #131: the money that arrived differs from the order (a staff price change)
+            "paid_differs": pay is not None
+            and pay.checkout_id is None
+            and pay.amount_minor != order.amount_minor,
         }
     view["payment"] = (
         {

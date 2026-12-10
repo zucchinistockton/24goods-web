@@ -859,3 +859,37 @@ cancelled order releases its number without a hold, an ambiguous buy counts as a
 50 s route budget. Known limit: checkout trusts the 60 s stock hint without a lock, so parallel orders can exceed the
 daily cap a little (bounded by max attempts x route cap; failures go to manual refund). `sms_attempts.phone` holds the
 rented number (not buyer data), readable by `app_api` / `app_procurement` only, never in audit rows or logs.
+
+### ADR-058: Exits for held orders: price-change guard, "accept the paid amount", SMS hand-over (issue #131, 2026-12-10)
+
+**Context.** Production held orders (`manual_review`) with no exit but a refund. (1) 2026-12-03: staff changed a
+price 16 s after the buyer's QR was issued; the buyer paid the OLD amount 16 s later. Settle records a payment whose
+amount differs from the order (`amount_changed`, BEpusdt: `amount_mismatch`) but books no ledger lines, so "accept"
+always failed its ledger check (`A verified payment covering this order is required`) and the money could only go back.
+(2) An SMS-code order whose session failed (ADR-057) answered "accept" with `use_procurement_actions`, but SMS orders
+have no procurement job: the only exit was a refund, even when staff could get a code by hand.
+
+**Decision.**
+- `PATCH /admin/orders/{id}/price` refuses (409 `reprice_open_payment`) while an unexpired pay attempt
+  (`preparing` / `ready` / `unknown`) is open, until staff resend with `confirm_open_payment`. The audit row keeps the
+  exact old parts (`old_subtotal_minor`, `old_fee_minor`, besides the old discount / markup) and `open_payment`.
+- `release-hold` `accept` with `accept_paid_amount` on an `amount_changed` / `amount_mismatch` hold restores the price
+  before the LAST staff change, only when the recorded payment (order-scoped, succeeded, same currency) equals that old
+  total exactly; refused when the old price carried a promo (the change released it: `revert_promo`), when the parts
+  are not recorded (changes before this ADR: `revert_parts_unknown`) or the amounts differ (`revert_amount_mismatch`).
+  It writes `order.price_reverted` (warning) and books the payment ledger settle skipped; then the normal accept runs
+  (same evidence rule: succeeded payment covering the order + open ledger). A plain accept of an underpayment answers
+  `payment_below_amount`. Supplier-sourced orders held for a price / late payment (no job, no SMS session yet) are
+  released into procurement like a late payment.
+- `release-hold` `deliver` (admin) for an SMS order held with `procurement_failed` whose session is `failed`: the code
+  staff obtained is sealed with the vault public key into `card_stock` (sold to the order, fingerprint not derived from
+  the code) and `procure.fulfilled` lets the delivery worker deliver it from the hold, exactly like a late automatic
+  code. The order never becomes `paid` meanwhile (the buyer cannot start a second number); the code is never stored,
+  logged or audited in clear (AGENTS §1.1). The buyer's SMS view reports `delivered` for a failed session whose order
+  was delivered, so the panel reveals the code instead of "refund on its way".
+- `GET /admin/orders/{id}` `hold` adds `actions` (the exits the server would take) and `paid_differs`; the console shows
+  only those buttons.
+
+**Consequences.** The 2026-12-03 case is accepted in one step with a balanced ledger; anything that does not match
+exactly still ends in a refund. The price-change confirmation costs staff one extra click while a QR is open. A
+hand-over is admin-only and audited (`order.hold_released`, outcome `deliver`, card id, never the code).

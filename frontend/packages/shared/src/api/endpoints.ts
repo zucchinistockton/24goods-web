@@ -427,8 +427,8 @@ export function createAdminApi(c: ApiClient) {
         buyer_id?: string
       }) => c.get<Paginated<AdminOrder>>('/admin/orders', q),
       get: (id: string) => c.get<AdminOrderDetail>(`/admin/orders/${seg(id)}`),
-      changePrice: (id: string, amount: string, reason: string, remove_markup = false) =>
-        c.patch<Order>(`/admin/orders/${seg(id)}/price`, { amount, reason, remove_markup }),
+      changePrice: (id: string, amount: string, reason: string, remove_markup = false, confirm_open_payment = false) =>
+        c.patch<Order>(`/admin/orders/${seg(id)}/price`, { amount, reason, remove_markup, confirm_open_payment }),
       deliver: (id: string, text: string, attachment_id?: string) =>
         c.post<Order>(`/admin/orders/${seg(id)}/deliver`, attachment_id ? { text, attachment_id } : { text }),
       cancel: (id: string, reason: string) =>

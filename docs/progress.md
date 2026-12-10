@@ -6,6 +6,17 @@ Update this file in every PR. Phases are defined in [review-v2.md §8](review-v2
 
 **Hand-off 2026-11-18 (after PR #49; the owner's order #29 → #30 → #31 is done on the demo). START HERE.**
 
+- **2026-12-10 Exits for held orders (`fix/held-order-exits`, issue #131 item 1 / #130 item 3, ADR-058).** (1) A
+  staff price change while the buyer's pay attempt is open now asks for a confirmation (409 `reprice_open_payment`,
+  the console confirms and resends); the audit row keeps the exact old subtotal / fee. (2) A payment of the price
+  before the change (`amount_changed` / `amount_mismatch` hold) is accepted with "accept the paid amount": the old
+  price is restored only when the payment equals it exactly (no promo, parts recorded), `order.price_reverted` is
+  audited and the payment ledger that settle skipped is booked; before, every accept of such a hold failed the ledger
+  check and only a refund was left. (3) An SMS order whose session failed can be handed over by hand (admin): the code
+  is sealed into `card_stock` and delivered by the worker from the hold (never in clear in DB / audit / outbox); the
+  buyer's SMS panel then reveals it. `hold.actions` / `paid_differs` drive the console buttons; new error codes in
+  shared i18n (en + zh-CN). Tests: `tests/test_issue131_held_exits.py` (revert + ledger, mismatch refused, no-confirm
+  path, SMS hand-over incl. plaintext scan, open session refused, cross-tenant).
 - **2026-12-10 Reconciler stops polling abandoned attempts of paid payables (`fix/reconcile-abandoned-attempts`, issue
   #130 item 4).** `close_abandoned` closed an open attempt older than 72 h only when its payable was expired /
   cancelled / refunded; an attempt the buyer abandoned for another gateway or channel on an order that was then paid

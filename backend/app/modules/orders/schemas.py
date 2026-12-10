@@ -58,6 +58,8 @@ class PriceIn(BaseModel):
     amount: str = Field(max_length=20)
     reason: str = Field(min_length=1, max_length=500)
     remove_markup: bool = False
+    # issue #131: staff saw the "buyer has an open payment" warning and reprice anyway
+    confirm_open_payment: bool = False
 
 
 class DeliverIn(BaseModel):
@@ -78,8 +80,13 @@ class SupportSessionRevealIn(BaseModel):
 class ReleaseHoldIn(BaseModel):
     """#72 B2: staff exit from ``manual_review``."""
 
-    outcome: Literal["accept", "close"]
+    outcome: Literal["accept", "close", "deliver"]
     reason: str = Field(min_length=1, max_length=200)
+    # deliver (issue #131): the code staff got by hand for a failed SMS session (sealed, never
+    # stored or logged in clear)
+    text: str | None = Field(None, max_length=256)
+    # accept (issue #131): restore the price the buyer paid before the last staff change
+    accept_paid_amount: bool = False
 
 
 class BuyerCancelIn(BaseModel):

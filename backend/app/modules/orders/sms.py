@@ -144,8 +144,13 @@ async def buyer_view(db: AsyncSession, order: Order) -> dict[str, Any]:
             "wait_s": params["number_wait_s"],
         }
         swap_in = max(0, int(params["min_swap_s"] - (now - current.bought_at).total_seconds()))
+    state = sess.state
+    if state == "failed" and order.status in ("delivered", "completed"):
+        # issue #131: staff handed the code over by hand after the session failed; the code is
+        # revealed exactly like an automatic one
+        state = "delivered"
     return {
-        "state": sess.state,
+        "state": state,
         "order_status": order.status,
         "attempts_used": sess.attempts_used,
         "max_attempts": params["max_attempts"],
