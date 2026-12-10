@@ -6,6 +6,25 @@ Update this file in every PR. Phases are defined in [review-v2.md §8](review-v2
 
 **Hand-off 2026-11-18 (after PR #49; the owner's order #29 → #30 → #31 is done on the demo). START HERE.**
 
+- **2026-12-10 Maintenance plan for issues #129-#133 (owner approved: 4 batches, standing deploy approval per batch).**
+  Verified against code, production logs and data (details on each issue): B1 = production P1 fixes (Redis ACL for SMS
+  cooling, reconciler closing abandoned attempts, exits for held orders, deploy history / log trim / disk alert); B2 =
+  half-price check for instant buyers, zzshu lookup as fallback + shadow verdict, `delivery_format_i18n`; B3 = buyer-price
+  calculator, per-product allowed channels; B4 = anti-scam pay notice, inbox buyer-risk panel. Postponed / rejected with
+  reasons on #132 / #133: per-product fee overrides, fingerprinting, MaxMind, velocity engine, offline guard, honeypot
+  auto-ban. **CI:** push / pull_request events still start no workflow on this account and PRs #110-#128 were merged
+  without any CI run; from now on every branch and `main` get `gh workflow run CI --ref <branch>` before merge / deploy.
+  Production ops done 2026-12-10 18:05 UTC (owner approved): channel `usdt_polygon` disabled through the console's own
+  settings function (audit `site.updated` + `ops.operator_script`; BEpusdt cannot scan Polygon, its RPC needs a paid
+  plan, so a Polygon payment would never be detected); buyers now see Alipay and USDT X Layer only.
+- **2026-12-10 vue-i18n 11.4.17 -> 11.4.25 (`sec/vue-i18n-audit`).** GHSA-9qc3-h48f-7h96 (high, `@intlify/*` <
+  11.4.19, `sanitizeTranslatedHtml` bypass) made `pnpm audit --prod --audit-level high` fail, so the frontend CI job
+  and every `main` publish were red (baseline CI run on `main`, 2026-12-10). Not reachable here (no translated HTML is
+  rendered; rich text goes through the server's nh3 + `SafeHtml`), upgraded anyway. 11.4.25 (2026-12-02) is the newest
+  release older than the 7-day Dependabot cooldown (`minimumReleaseAge` refuses 11.4.28). Open: the picomatch exception
+  (GHSA-fc5q-39xc-vjpf) reaches its mandatory review on 2026-12-17; vue-router 5.7.0 still depends on picomatch 4.0.7
+  (no patched release), so the exception needs a fresh check and an owner decision before that date.
+
 - **2026-11-27 18:48 UTC PRODUCTION DEPLOY of #127 (SMS verification codes, ADR-057; owner: "proceed with development
   and deploy to the production environment").** c4 runs `1d3325c` (api / web / delivery / procurement healthy), migration
   `0044_sms_sessions` applied (FORCE RLS on `sms_products` / `sms_sessions` / `sms_attempts`), 105 orders before and after,

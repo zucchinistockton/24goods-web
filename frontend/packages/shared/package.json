@@ -19,7 +19,7 @@
   },
   "devDependencies": {
     "vue": "3.5.44",
-    "vue-i18n": "11.4.17",
+    "vue-i18n": "11.4.25",
     "typescript": "6.0.3",
     "vue-tsc": "3.3.14",
     "vitest": "5.1.0",
