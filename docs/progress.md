@@ -6,6 +6,16 @@ Update this file in every PR. Phases are defined in [review-v2.md §8](review-v2
 
 **Hand-off 2026-11-18 (after PR #49; the owner's order #29 → #30 → #31 is done on the demo). START HERE.**
 
+- **2026-12-10 Reconciler stops polling abandoned attempts of paid payables (`fix/reconcile-abandoned-attempts`, issue
+  #130 item 4).** `close_abandoned` closed an open attempt older than 72 h only when its payable was expired /
+  cancelled / refunded; an attempt the buyer abandoned for another gateway or channel on an order that was then paid
+  stayed `ready` / `superseded` and was re-queried hourly for ever (production: 374 and 248 polls). Now also `paid`,
+  `delivered`, `completed`, `manual_review` (only `pending_payment` keeps its attempts open); the rule is unchanged
+  otherwise (a fresh gateway query must say unpaid / not found, a late payment still settles by `gateway_ref` and
+  raises the duplicate-payment alert). The tick's back-off bookkeeping (`checked_at`, `attempts += 1`) now touches only
+  open attempts, not the settled / closed / failed siblings of the same payable. Tests in
+  `tests/test_issue72_payments.py` (each paid state, a paid answer or a younger attempt stays open, settled sibling
+  untouched).
 - **2026-12-10 Redis ACL for the SMS route cooling (`fix/redis-acl-procurement`, issue #130 item 1).** The `procurement`
   Redis user (bootstrap.sh) had no MGET / SET / DEL, which `procurement/sms.py` uses for route cooling and no-code
   streaks and `procurement/halfcheck.py` for its dedup cache. Production logged `sms streak not counted (redis)` 3x

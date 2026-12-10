@@ -232,7 +232,20 @@ def _skipped(include_closed: bool) -> tuple[str, ...]:
 
 
 ATTEMPT_CLOSE_AFTER = timedelta(hours=72)
-CLOSE_PAYABLE_STATES = ("expired", "cancelled", "refunded")
+# A payable whose open attempts can be closed: it can no longer be paid (expired / cancelled /
+# refunded), or it is already paid through ANOTHER attempt (the buyer switched gateway or
+# channel, or a superseded attempt): those were polled hourly for ever (issue #130: 374 polls).
+# Only ``pending_payment`` keeps its attempts open. A late payment on a closed attempt still
+# settles by gateway_ref and raises the duplicate-payment alert / manual review as before.
+CLOSE_PAYABLE_STATES = (
+    "expired",
+    "cancelled",
+    "refunded",
+    "paid",
+    "delivered",
+    "completed",
+    "manual_review",
+)
 
 RECHECK_WINDOW = timedelta(hours=24)
 RECHECK_EVERY = timedelta(minutes=10)
@@ -383,9 +396,13 @@ async def run(res: Resources) -> int:
                     except Exception:
                         log.warning("committed settlement broadcast skipped for %s", no)
                         await db.rollback()
+                # back-off bookkeeping for the attempts still being polled only: settled / closed /
+                # failed siblings of the same payable are left as they were decided
                 rows = await db.scalars(
                     select(PaymentAttempt).where(
-                        PaymentAttempt.tenant_id == tid, PaymentAttempt.local_ref == no
+                        PaymentAttempt.tenant_id == tid,
+                        PaymentAttempt.local_ref == no,
+                        PaymentAttempt.status.in_(OPEN_STATUSES),
                     )
                 )
                 for row in rows:
@@ -422,8 +439,9 @@ async def _definitively_unpaid(
 async def close_abandoned(res: Resources, db: AsyncSession, tid: uuid.UUID, now: datetime) -> int:
     """B3: give abandoned attempts a terminal state so they stop being polled for ever.
 
-    An open attempt older than ATTEMPT_CLOSE_AFTER whose payable is expired / cancelled /
-    refunded becomes ``closed`` iff a fresh query in this tick says unpaid / not found. A failed
+    An open attempt older than ATTEMPT_CLOSE_AFTER whose payable is in CLOSE_PAYABLE_STATES
+    (no longer payable, or already paid through another attempt) becomes ``closed`` iff a fresh
+    query in this tick says unpaid / not found. A failed
     or ambiguous query leaves it open. A late notify still settles it (routing is by
     ``gateway_ref``, not status)."""
     candidates = list(
