@@ -6,6 +6,16 @@ Update this file in every PR. Phases are defined in [review-v2.md §8](review-v2
 
 **Hand-off 2026-11-18 (after PR #49; the owner's order #29 → #30 → #31 is done on the demo). START HERE.**
 
+- **2026-12-10 Redis ACL for the SMS route cooling (`fix/redis-acl-procurement`, issue #130 item 1).** The `procurement`
+  Redis user (bootstrap.sh) had no MGET / SET / DEL, which `procurement/sms.py` uses for route cooling and no-code
+  streaks and `procurement/halfcheck.py` for its dedup cache. Production logged `sms streak not counted (redis)` 3x
+  (2026-11-28, 12-09, 12-10), and the MGET failure was swallowed silently, so a failing route was never cooled
+  since #127. Now `+mget +set +del` (still only `~rl:proc:*`), the swallowed read logs a warning, every SMS Redis
+  warning names the error class. New `backend/tests/test_redis_acl.py` builds a Redis user from the exact
+  bootstrap.sh line and runs the SMS cooling / streak, `hit()`, the half-check cache and the progress publish
+  through it, and checks the user still cannot write other keys, list keys or publish elsewhere (all other tests use
+  the default Redis user, which is why this slipped through). Existing deployments: `docs/production.md` "Redis ACL"
+  (in-place edit of `secrets/users.acl`, then restart redis; AOF keeps the data).
 - **2026-12-10 Maintenance plan for issues #129-#133 (owner approved: 4 batches, standing deploy approval per batch).**
   Verified against code, production logs and data (details on each issue): B1 = production P1 fixes (Redis ACL for SMS
   cooling, reconciler closing abandoned attempts, exits for held orders, deploy history / log trim / disk alert); B2 =

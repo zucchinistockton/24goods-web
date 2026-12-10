@@ -324,8 +324,9 @@ async def candidates(
 
 # ADR-054: ZovoCard direct orders that fail DEFINITELY before any charge, repeatedly, put the
 # supplier's direct sources behind the others for a while (never removed: with nothing else
-# usable they are still tried). Fixed window counter in Redis (the procurement ACL allows incr /
-# expire / get / ttl on ``rl:proc:*`` only).
+# usable they are still tried). Fixed window counter in Redis (the procurement ACL allows only
+# get / mget / set / del / incr / incrby / expire / ttl / multi-exec on ``rl:proc:*``; see
+# deploy/bootstrap.sh and tests/test_redis_acl.py).
 PRECHARGE_LIMIT = 3  # failures ...
 PRECHARGE_WINDOW_S = 3600  # ... within this window start the cool-down
 COOLDOWN_S = 1800

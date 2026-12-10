@@ -45,6 +45,28 @@ scripts/prod.sh smoke
 
 Changing the admin allowlist: edit `ADMIN_ALLOW_IPS` in `/opt/kesiv/deploy/.env`, then `cd /opt/kesiv/deploy && docker compose -f docker-compose.yml -f docker-compose.prod.yml --env-file .env up -d web`.
 
+### Redis ACL
+
+`deploy/bootstrap.sh` writes `deploy/secrets/users.acl` once; later changes to its rule lines must be applied to an
+existing deployment by hand (the password hashes in the file stay as they are). Redis loads the file only at start
+(no user may run `ACL LOAD`), and it persists data with AOF, so a restart loses nothing; clients reconnect within
+seconds. 2026-12-10 (issue #130): the `procurement` user gained `+mget +set +del` (SMS route cooling and streaks,
+half-check cache), still only on `~rl:proc:*`:
+
+```bash
+cd /opt/kesiv/deploy && umask 077
+cp -p secrets/users.acl "secrets/users.acl.bak-$(date -u +%Y%m%dT%H%M%SZ)"
+# rewrite IN PLACE (same inode, owner and 0400 mode): the file is bind-mounted into redis
+sed '/^user procurement /s/ +get +incr / +get +mget +set +del +incr /' secrets/users.acl > /root/users.acl.new
+cat /root/users.acl.new > secrets/users.acl && rm -f /root/users.acl.new
+grep -c '^user procurement .* +mget +set +del ' secrets/users.acl   # must print 1
+stat -c '%U %a' secrets/users.acl                                    # unchanged (redis uid, 400)
+DC="docker compose -f docker-compose.yml -f docker-compose.prod.yml --env-file .env"
+$DC restart redis && $DC ps redis   # healthy again within a few seconds
+```
+
+Rollback: `cat` the `.bak-*` file back over `secrets/users.acl` and restart `redis` again.
+
 ## Rollback
 
 Migrations are forward-only; roll back only to an image whose schema is compatible (restore a backup otherwise).
