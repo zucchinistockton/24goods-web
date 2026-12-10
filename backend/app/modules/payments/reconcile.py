@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import os
 import time
 import uuid
 from datetime import datetime, timedelta, timezone
@@ -308,10 +309,65 @@ async def recheck_failed(res: Resources, db: AsyncSession, tid: uuid.UUID, now: 
     return settled
 
 
+# Issue #129: c4 shares one disk with its LXD host (22 GB, 5 GB free on 2026-12-10); a full disk
+# stops Postgres, Redis (AOF) and BEpusdt, i.e. every payment. Alert the platform staff early.
+DISK_FREE_MIN_PCT = 15
+DISK_FREE_MIN_BYTES = 3 * 1024**3
+DISK_ALERT_EVERY_S = 6 * 3600
+_disk_logged_at = 0.0
+
+
+def disk_free(path: str = "/") -> tuple[int, int]:
+    """``(free, total)`` bytes of the filesystem holding ``path`` (free = usable without root
+    reserve). Inside a container ``/`` is the overlay, which reports its upper filesystem: the
+    host disk that also holds the Docker volumes."""
+    st = os.statvfs(path)
+    return st.f_bavail * st.f_frsize, st.f_blocks * st.f_frsize
+
+
+def alert_disk_low(res: Resources, platform_tids: list[uuid.UUID], probe: Any = disk_free) -> bool:
+    """Telegram alert (platform tenants only, at most every 6 h) when the disk is below 15 % or
+    3 GB free. Never raises; True when the disk is low."""
+    global _disk_logged_at
+    from app.core import notify_tg
+
+    try:
+        free, total = probe("/")
+    except OSError as exc:
+        log.warning("disk check skipped (%s)", type(exc).__name__)
+        return False
+    if total <= 0 or (free >= DISK_FREE_MIN_BYTES and free * 100 >= total * DISK_FREE_MIN_PCT):
+        return False
+    gb = 1024**3
+    if time.monotonic() - _disk_logged_at >= 3600 or _disk_logged_at == 0.0:
+        _disk_logged_at = time.monotonic()
+        log.warning("disk low: %.1f GB free of %.1f GB", free / gb, total / gb)
+    for tid in platform_tids:
+        notify_tg.notify_bg(
+            res,
+            tid,
+            "payment_review",
+            [
+                notify_tg.T(
+                    "ops.disk_low",
+                    free=f"{free / gb:.1f}",
+                    total=f"{total / gb:.1f}",
+                    pct=str(free * 100 // total),
+                ),
+                notify_tg.T("ops.disk_low_hint"),
+            ],
+            once=("disk_low", DISK_ALERT_EVERY_S),
+            label=notify_tg.T("label.urgent_disk_low"),
+        )
+    return True
+
+
 async def run(res: Resources) -> int:
     """At most 20 invoice groups per tenant/tick, backed off per durable attempt."""
     async with tenant_session(res.maker, None) as db:
-        tids = list(await db.scalars(select(Tenant.id)))
+        tenants = (await db.execute(select(Tenant.id, Tenant.kind))).all()
+    tids = [t.id for t in tenants]
+    alert_disk_low(res, [t.id for t in tenants if t.kind == "platform"])
     total = 0
     started = time.monotonic()
     if tids:
