@@ -7,6 +7,7 @@ import {
   compareAmount,
   compressImage,
   cryptoChannelLabel,
+  isApiError,
   isCryptoChannel,
   copyText,
   formatCountdown,
@@ -24,7 +25,7 @@ import {
   type Order,
 } from '@24goods/shared'
 import { api, apiV4 } from '../api'
-import type { AdminOrderDetailV4 as AdminOrderDetailBase, SiblingOrder } from '../api-v4'
+import type { AdminOrderDetailV4 as AdminOrderDetailBase, HoldAction, SiblingOrder } from '../api-v4'
 import type { OrderV5Fields } from '../api-v5'
 import { isValidRefundReference } from '../lib/afterSales'
 import { useAuthStore } from '../stores/auth'
@@ -227,8 +228,19 @@ async function submitPrice() {
     return
   }
   price.busy = true
+  const args = [o.id, normalizeAmount(price.amount)!, price.reason.trim(), price.removeMarkup] as const
   try {
-    applyUpdate(await api.orders.changePrice(o.id, normalizeAmount(price.amount)!, price.reason.trim(), price.removeMarkup))
+    let updated: Order
+    try {
+      updated = await api.orders.changePrice(...args)
+    } catch (e) {
+      // ADR-058 (issue #131): the buyer may be paying the current price right now; a payment of
+      // the old price would then be held for review. Ask once, then send the confirmation.
+      if (!isApiError(e) || e.code !== 'reprice_open_payment') throw e
+      if (!(await confirmBox(t('errors.reprice_open_payment'), t('orders.changePrice')))) return
+      updated = await api.orders.changePrice(...args, true)
+    }
+    applyUpdate(updated)
     toastOk(t('orders.priceChanged'))
     priceDlg.value = false
   } catch (e) {
@@ -329,32 +341,70 @@ async function requeue() {
     requeueBusy.value = false
   }
 }
-// ---- #72 B2: release a held order (accept the recorded payment / close when nothing was paid) ----
-const HOLD_REASONS = ['requery_mismatch', 'late_payment', 'second_payment', 'out_of_stock', 'bad_amount', 'bad_status', 'missing_trade_no', 'member_paid_directly']
+// ---- #72 B2 / ADR-058: release a held order (accept the payment, hand a failed SMS order over, or close when nothing was paid) ----
+const HOLD_REASONS = [
+  'requery_mismatch', 'late_payment', 'second_payment', 'out_of_stock', 'bad_amount', 'bad_status', 'missing_trade_no', 'member_paid_directly',
+  'amount_changed', 'amount_mismatch', 'procurement_failed',
+]
 const hold = computed(() => (order.value?.status === 'manual_review' ? order.value.hold ?? null : null))
 const holdReasonText = computed(() => {
   const r = hold.value?.reason ?? ''
   return t(`orders.hold.reasons.${HOLD_REASONS.includes(r) ? r : 'other'}`)
 })
 const canReleaseHold = computed(() => auth.isAdmin && !!hold.value && order.value?.kind !== 'reseller_signup')
-const holdDlg = reactive({ open: false, outcome: 'accept' as 'accept' | 'close', reason: '', busy: false })
+// the server lists the exits it would take; an older API without `actions` keeps the #72 rule
+const holdActions = computed<HoldAction[]>(() => {
+  const h = hold.value
+  if (!h) return []
+  if (h.actions) return h.actions
+  if (h.job_id) return []
+  return h.has_payment ? ['accept'] : ['close']
+})
+const holdDescription = computed(() => {
+  const h = hold.value
+  if (!h) return ''
+  if (h.job_id) return t('orders.hold.viaJob')
+  if (holdActions.value.includes('deliver')) return t('orders.hold.smsFailed')
+  if (h.paid_differs) return t('orders.hold.paidDiffers')
+  return t(h.has_payment ? 'orders.hold.withPayment' : 'orders.hold.noPayment')
+})
+const HOLD_DIALOG = {
+  accept: { title: 'orders.hold.acceptTitle', body: 'orders.hold.withPayment', action: 'orders.hold.accept', done: 'orders.hold.acceptDone', type: 'warning' },
+  close: { title: 'orders.hold.closeTitle', body: 'orders.hold.noPayment', action: 'orders.hold.close', done: 'orders.hold.closeDone', type: 'danger' },
+  deliver: { title: 'orders.hold.deliverTitle', body: 'orders.hold.deliverHint', action: 'orders.hold.deliver', done: 'orders.hold.deliverDone', type: 'success' },
+} as const
+const holdDlg = reactive({ open: false, outcome: 'accept' as HoldAction, reason: '', code: '', acceptPaid: false, busy: false })
+const holdDlgCfg = computed(() => HOLD_DIALOG[holdDlg.outcome])
+const holdDlgReady = computed(() => !!holdDlg.reason.trim() && (holdDlg.outcome !== 'deliver' || holdDlg.code.trim().length >= 4))
 const router = useRouter()
 function openSupplierJob(id: string) {
   void router.push({ name: 'procurement', query: { job: id } })
 }
-function openHold(outcome: 'accept' | 'close') {
+function openHold(outcome: HoldAction) {
   holdDlg.outcome = outcome
   holdDlg.reason = ''
+  holdDlg.code = ''
+  // the money that arrived is the price before a staff change: restoring it is the usual exit
+  holdDlg.acceptPaid = outcome === 'accept' && !!hold.value?.paid_differs
   holdDlg.open = true
 }
 async function submitHold() {
   const o = order.value
-  if (!o || holdDlg.busy || !holdDlg.reason.trim()) return
+  if (!o || holdDlg.busy || !holdDlgReady.value) return
   holdDlg.busy = true
+  const outcome = holdDlg.outcome
   try {
-    applyUpdate(await apiV4.orders.releaseHold(o.id, { outcome: holdDlg.outcome, reason: holdDlg.reason.trim() }))
-    toastOk(t(holdDlg.outcome === 'accept' ? 'orders.hold.acceptDone' : 'orders.hold.closeDone'))
+    applyUpdate(
+      await apiV4.orders.releaseHold(o.id, {
+        outcome,
+        reason: holdDlg.reason.trim(),
+        ...(outcome === 'deliver' ? { text: holdDlg.code.trim() } : {}),
+        ...(outcome === 'accept' && holdDlg.acceptPaid ? { accept_paid_amount: true } : {}),
+      }),
+    )
+    toastOk(t(HOLD_DIALOG[outcome].done))
     holdDlg.open = false
+    holdDlg.code = '' // the code is sealed server-side; do not keep it in the page
   } catch (e) {
     toastError(e)
   } finally {
@@ -424,20 +474,33 @@ defineExpose({ reload: () => props.orderId && load(props.orderId) })
           show-icon
           :closable="false"
           :title="t('orders.hold.title', { reason: holdReasonText })"
-          :description="t(hold.job_id ? 'orders.hold.viaJob' : hold.has_payment ? 'orders.hold.withPayment' : 'orders.hold.noPayment')"
+          :description="holdDescription"
         >
           <el-button v-if="hold.job_id" size="small" type="primary" plain @click="openSupplierJob(hold.job_id)">{{ t('orders.hold.openJob') }}</el-button>
           <template v-else-if="canReleaseHold">
-            <el-button v-if="hold.has_payment" size="small" type="warning" plain @click="openHold('accept')">{{ t('orders.hold.accept') }}</el-button>
-            <el-button v-else size="small" type="danger" plain @click="openHold('close')">{{ t('orders.hold.close') }}</el-button>
+            <el-button v-if="holdActions.includes('accept')" size="small" type="warning" plain @click="openHold('accept')">{{ t('orders.hold.accept') }}</el-button>
+            <el-button v-if="holdActions.includes('deliver')" size="small" type="success" plain @click="openHold('deliver')">{{ t('orders.hold.deliver') }}</el-button>
+            <el-button v-if="holdActions.includes('close')" size="small" type="danger" plain @click="openHold('close')">{{ t('orders.hold.close') }}</el-button>
           </template>
         </el-alert>
-        <el-dialog v-model="holdDlg.open" :title="t(holdDlg.outcome === 'accept' ? 'orders.hold.acceptTitle' : 'orders.hold.closeTitle')" width="min(92vw, 480px)" append-to-body>
-          <p class="muted small">{{ t(holdDlg.outcome === 'accept' ? 'orders.hold.withPayment' : 'orders.hold.noPayment') }}</p>
+        <el-dialog v-model="holdDlg.open" :title="t(holdDlgCfg.title)" width="min(92vw, 480px)" append-to-body @closed="holdDlg.code = ''">
+          <p class="muted small">{{ t(holdDlgCfg.body) }}</p>
+          <el-input
+            v-if="holdDlg.outcome === 'deliver'"
+            v-model="holdDlg.code"
+            class="gap"
+            maxlength="256"
+            autocomplete="off"
+            :placeholder="t('orders.hold.codePlaceholder')"
+            data-test="hold-code"
+          />
+          <el-checkbox v-if="holdDlg.outcome === 'accept' && hold?.paid_differs" v-model="holdDlg.acceptPaid" class="gap" data-test="hold-accept-paid">
+            {{ t('orders.hold.acceptPaidAmount') }}
+          </el-checkbox>
           <el-input v-model="holdDlg.reason" type="textarea" :rows="3" maxlength="200" show-word-limit :placeholder="t('orders.hold.reason')" />
           <template #footer>
             <el-button @click="holdDlg.open = false">{{ t('common.cancel') }}</el-button>
-            <el-button :type="holdDlg.outcome === 'accept' ? 'warning' : 'danger'" :disabled="!holdDlg.reason.trim()" :loading="holdDlg.busy" @click="submitHold">{{ t(holdDlg.outcome === 'accept' ? 'orders.hold.accept' : 'orders.hold.close') }}</el-button>
+            <el-button :type="holdDlgCfg.type" :disabled="!holdDlgReady" :loading="holdDlg.busy" @click="submitHold">{{ t(holdDlgCfg.action) }}</el-button>
           </template>
         </el-dialog>
         <el-alert

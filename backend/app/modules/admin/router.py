@@ -407,6 +407,7 @@ async def change_price(
         staff,
         client_ip(request),
         remove_markup=body.remove_markup,
+        confirm_open_payment=body.confirm_open_payment,
     )
     return await _order_reply(res, db, order, msg)
 
@@ -473,9 +474,18 @@ async def release_hold(
     db: AsyncSession = Depends(get_db),
     res: Resources = Depends(get_res),
 ) -> dict:
-    """#72 B2: accept the recorded payment of a held order, or close it when nothing was paid."""
+    """#72 B2: accept the recorded payment of a held order, close it when nothing was paid, or
+    hand a failed SMS order's code over by hand (issue #131)."""
     order, msg = await order_admin.release_hold(
-        db, res, order_id, body.outcome, body.reason, admin, client_ip(request)
+        db,
+        res,
+        order_id,
+        body.outcome,
+        body.reason,
+        admin,
+        client_ip(request),
+        text=body.text,
+        accept_paid_amount=body.accept_paid_amount,
     )
     if body.outcome == "close":  # already broadcast inside, like cancel
         (view,) = await order_admin.admin_views(db, [order])

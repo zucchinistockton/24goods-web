@@ -299,7 +299,7 @@ Spec: [review-v4.md](review-v4.md). These rows extend or override the tables abo
 | GET/PUT `/admin/site` | + `payments: {channels: {zpay_alipay: {enabled, surcharge_permille (0-200)}}}`, `support: {welcome_i18n: {en, zh-CN}, quick_questions_i18n: {en: string[], zh-CN: string[]}}` (<= 6 each, <= 60 chars), `rate_limit: {enabled, limit (10-10000), window_s (1-3600)}` | same keys | Partial update. `rate_limit` is also mirrored to Redis `cfg:ratelimit:<tenant_id>` |
 | GET `/admin/orders` | `q` also matches `checkout_no` | rows + `subtotal, fee, fee_rate, checkout_no, buyer_input, cancel_reason` | |
 | GET `/admin/orders/{id}` | | + `checkout_orders: [{id, order_no, title, amount, status}]` (when in a checkout), `payment: {channel, trade_no, amount, currency, scope: "order"|"checkout", at}|null` | |
-| PATCH `/admin/orders/{id}/price` | `{amount, reason, remove_markup?: false}` | `Order` | `amount` is the new SUBTOTAL; the fee is recomputed at the order's rate. v5.1: allowed on promo / reseller-markup orders: the promo is released (discount 0) and the markup becomes `min(old, subtotal - floor*qty)` (>=0), or 0 with `remove_markup`. Errors: 409 `reprice_checkout_member`, 409 `reprice_not_goods`, 409 `invalid_state` (not pending), 422 `reprice_below_floor`; audit detail carries old/new discount and markup |
+| PATCH `/admin/orders/{id}/price` | `{amount, reason, remove_markup?: false, confirm_open_payment?: false}` | `Order` | `amount` is the new SUBTOTAL; the fee is recomputed at the order's rate. v5.1: allowed on promo / reseller-markup orders: the promo is released (discount 0) and the markup becomes `min(old, subtotal - floor*qty)` (>=0), or 0 with `remove_markup`. Errors: 409 `reprice_checkout_member`, 409 `reprice_not_goods`, 409 `invalid_state` (not pending), 422 `reprice_below_floor`, 409 `reprice_open_payment` (ADR-058: an unexpired pay attempt is open; resend with `confirm_open_payment: true`); audit detail carries old/new discount and markup, the old subtotal / fee and `open_payment` |
 | POST `/admin/orders/{id}/cancel` | `{reason}` (required, 1-500) | `Order` | Same rules as the buyer cancel (whole checkout, gateway re-query first) |
 | POST `/admin/conversations/{id}/messages` | `{client_msg_id, type: "product_card", product_id}` | `Message` | Staff only (buyers get 422). Payload built by the server from the active product of the same tenant (404 otherwise) |
 | POST `/admin/content/images` | multipart `file` | `{id, url: "/api/v1/files/<id>"}` | Staff. Same pipeline as every image (magic bytes, re-encode, EXIF strip, 8 MB); stored as a public attachment |
@@ -612,10 +612,19 @@ Details live in the ADRs named in brackets.
 **Staff / admin**
 - `POST /admin/orders/{id}/requeue-delivery` (admin) — held auto-card order back to the queue (ADR-031).
 - `POST /admin/orders/{id}/refund` (admin) `{reference, note?}` — paid, undelivered order (ADR-031).
-- `POST /admin/orders/{id}/release-hold` (admin) `{outcome: "accept"|"close", reason}` — exit from
+- `POST /admin/orders/{id}/release-hold` (admin) `{outcome: "accept"|"close"|"deliver", reason,
+  text?, accept_paid_amount?: false}` — exit from
   `manual_review`: accept a verified recorded payment, or close when no payment is recorded and a
   fresh re-query says unpaid (409 `already_paid` if the gateway now reports paid, 503 if any attempt
-  is unresolved). `GET /admin/orders/{id}` adds `hold {reason, by, has_payment}` (#72 B2, ADR-035).
+  is unresolved). `GET /admin/orders/{id}` adds `hold {reason, by, has_payment, job_id, actions,
+  paid_differs}` (#72 B2, ADR-035). ADR-058 (issue #131): `accept` with `accept_paid_amount` on an
+  `amount_changed` / `amount_mismatch` hold restores the price before the last staff change when the
+  payment equals it exactly, then books the payment ledger (409 `revert_amount_mismatch`,
+  `revert_promo`, `revert_parts_unknown`); a plain accept of an underpayment answers 409
+  `payment_below_amount`. `deliver` hands a failed SMS session's order over by hand: `text` (4-256
+  printable chars, 422 `bad_code`) is sealed into `card_stock` and delivered by the worker (409
+  `sms_session_open`, `deliver_not_sms`, `already_fulfilled`); an SMS hold answers `accept` with 409
+  `sms_hold_deliver_or_refund`, a supplier job hold with 409 `use_procurement_actions`.
 - `POST /admin/payment-attempts/{id}/resolve` (admin) — staff confirm an `unknown` attempt created
   no charge (ADR-033).
 - `GET /admin/payment-gateways-health`, `POST /admin/payment-gateways/{ref}/test`,
