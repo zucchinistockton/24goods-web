@@ -199,7 +199,9 @@ async def _cooled(ctx: ProcurementContext, product_id: uuid.UUID, countries: lis
     keys = [COOL.format(product=product_id, country=c) for c in countries]
     try:
         vals = await ctx.redis.mget(keys)
-    except Exception:  # Redis down: no cooling information, routes stay usable
+    except Exception as exc:  # Redis down: no cooling information, routes stay usable
+        # logged: a silent miss hid the procurement ACL lacking MGET for weeks (issue #130)
+        log.warning("sms cool flags not read (redis) error=%s", type(exc).__name__)
         return set()
     return {c for c, v in zip(countries, vals, strict=True) if v}
 
@@ -207,8 +209,8 @@ async def _cooled(ctx: ProcurementContext, product_id: uuid.UUID, countries: lis
 async def _cool(ctx: ProcurementContext, product_id: uuid.UUID, country: int, minutes: int) -> None:
     try:
         await ctx.redis.set(COOL.format(product=product_id, country=country), "1", ex=minutes * 60)
-    except Exception:
-        log.warning("sms cool flag not stored (redis)")
+    except Exception as exc:
+        log.warning("sms cool flag not stored (redis) error=%s", type(exc).__name__)
 
 
 async def _streak(
@@ -226,8 +228,8 @@ async def _streak(
             await ctx.redis.delete(key)
             await _cool(ctx, product_id, country, params["cool_no_code_min"])
             return True
-    except Exception:
-        log.warning("sms streak not counted (redis)")
+    except Exception as exc:
+        log.warning("sms streak not counted (redis) error=%s", type(exc).__name__)
     return False
 
 

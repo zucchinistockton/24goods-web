@@ -95,12 +95,16 @@ ADMIN_PW=$(rnd 9); AGENT_PW=$(rnd 9); BUYER_PW=$(rnd 9)
 if [[ "$MODE" == "prod" ]]; then ADMIN_PW=$(rnd 16); fi   # strong: internet-facing
 
 # ---- Redis ACL (hashed passwords; default user disabled) ---------------------------
+# procurement: mget / set / del are for the SMS route cooling and streaks and the half-check
+# cache (ADR-057, issue #130); still only on its own rl:proc:* keys. An existing deployment does
+# not re-run this: patch secrets/users.acl as in docs/production.md "Redis ACL".
+# backend/tests/test_redis_acl.py runs the procurement helpers as a user built from this line.
 cat > secrets/users.acl <<EOF
 user default off
 user health on #$(sha "$R_HEALTH") resetkeys resetchannels -@all +@connection
 user api on #$(sha "$R_API") ~* &* +@all -@dangerous
 user delivery on #$(sha "$R_DELIVERY") ~rl:* ~reveal:* resetchannels &rt:* -@all +@connection +get +set +incr +incrby +decrby +expire +ttl +multi +exec +discard +publish +eval +evalsha
-user procurement on #$(sha "$R_PROCUREMENT") ~rl:proc:* resetchannels &rt:procprogress -@all +@connection +get +incr +incrby +expire +ttl +multi +exec +discard +publish
+user procurement on #$(sha "$R_PROCUREMENT") ~rl:proc:* resetchannels &rt:procprogress -@all +@connection +get +mget +set +del +incr +incrby +expire +ttl +multi +exec +discard +publish
 EOF
 if [[ "$MODE" == "demo" ]]; then
   echo "user mockpay on #$(sha "$R_MOCK") ~mockpay:* resetchannels -@all +@connection +get +set +del +expire +exists +ttl" >> secrets/users.acl
