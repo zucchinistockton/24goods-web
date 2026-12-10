@@ -10,6 +10,7 @@ from datetime import datetime, timezone
 from decimal import Decimal
 from unittest.mock import MagicMock
 
+import pytest
 from sqlalchemy import select, text
 
 from app.core import notify_tg, safefetch
@@ -189,6 +190,53 @@ async def test_attempt_stays_open_when_the_gateway_says_paid_or_fails(env, mock,
     monkeypatch.setattr(bepusdt.BepusdtClient, "query_info", fail)
     assert await _close(env) == 0
     assert (await _attempts(env))[0].status == "ready"
+
+
+@pytest.mark.parametrize("status", ["paid", "delivered", "completed", "manual_review"])
+async def test_abandoned_attempt_of_an_already_paid_payable_is_closed(env, mock, status):
+    # issue #130: the buyer paid through ANOTHER attempt (switched gateway / channel); this one
+    # stayed ``ready`` and was re-queried hourly for ever (374 polls in production)
+    _buyer, order, _page, _tid = await _paid_order(env, mock)
+    await _abandon(env, order, status=status)
+    assert await _close(env) == 1
+    (att,) = await _attempts(env)
+    assert att.status == "closed"
+    detail = await env.scalar(
+        "SELECT detail->>'payable_status' FROM audit_log WHERE action='payment.attempt_closed'"
+    )
+    assert detail == status
+
+
+async def test_attempt_of_a_paid_payable_stays_open_while_the_gateway_says_paid(env, mock):
+    # a second real payment must keep being polled so it settles and raises the duplicate alert
+    _buyer, order, _page, trade_id = await _paid_order(env, mock)
+    await _abandon(env, order, status="completed")
+    await mock.patch_trade(trade_id, status=2)
+    assert await _close(env) == 0
+    assert (await _attempts(env))[0].status == "ready"
+    await _abandon(env, order, hours=71, status="completed")  # inside the 72 h window
+    await mock.patch_trade(trade_id, status=1)
+    assert await _close(env) == 0
+
+
+async def test_reconcile_tick_leaves_decided_sibling_attempts_untouched(env, mock):
+    # issue #130: the back-off bookkeeping bumped checked_at / attempts on EVERY row of the
+    # payable, settled ones included, on every tick
+    await _paid_order(env, mock)
+    async with env.owner_session() as db:
+        await db.execute(
+            text(
+                "INSERT INTO payment_attempts (tenant_id, local_ref, gateway_ref, channel,"
+                " amount_minor, currency, status, attempts, data) SELECT tenant_id, local_ref,"
+                " local_ref||'-settled', channel, amount_minor, currency, 'settled', 0, '{}'"
+                " FROM payment_attempts LIMIT 1"
+            )
+        )
+        await db.commit()
+    await reconcile.run(env.res)
+    rows = {a.status: a for a in await _attempts(env)}
+    assert rows["settled"].attempts == 0 and rows["settled"].checked_at is None
+    assert rows["ready"].attempts == 1 and rows["ready"].checked_at is not None
 
 
 async def test_late_notify_for_closed_attempt_lands_in_manual_review(env, mock):
