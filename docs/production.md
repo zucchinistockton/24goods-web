@@ -41,7 +41,7 @@ scripts/prod.sh deploy      # idempotent; sync first if deploy/ files (compose, 
 scripts/prod.sh smoke
 ```
 
-`deploy` runs the migration as a one-off before recreating any container (a failed migration leaves the running release untouched), logs in to GHCR for the pull only (token on stdin; `docker logout` afterwards) and appends the running image ids to `/opt/kesiv/image-history.log`. Migrations run as the `migrate` one-shot before the API restarts. Seed re-runs are idempotent and do not overwrite admin edits.
+`deploy` runs the migration as a one-off before recreating any container (a failed migration leaves the running release untouched), logs in to GHCR for the pull only (token on stdin; `docker logout` afterwards) and appends a block to `/opt/kesiv/image-history.log` before (`pre-deploy`) and after (`deployed`) the rollout: time, api git revision, optional `DEPLOY_NOTE` (e.g. `DEPLOY_NOTE='#137 held-order exits' scripts/prod.sh deploy`), then every running container with its image reference and content digest. `scripts/prod.sh record-images <label>` appends the same block by hand (e.g. after a manual rollback). Migrations run as the `migrate` one-shot before the API restarts. Seed re-runs are idempotent and do not overwrite admin edits.
 
 Changing the admin allowlist: edit `ADMIN_ALLOW_IPS` in `/opt/kesiv/deploy/.env`, then `cd /opt/kesiv/deploy && docker compose -f docker-compose.yml -f docker-compose.prod.yml --env-file .env up -d web`.
 
@@ -71,11 +71,20 @@ Rollback: `cat` the `.bak-*` file back over `secrets/users.acl` and restart `red
 
 Migrations are forward-only; roll back only to an image whose schema is compatible (restore a backup otherwise).
 
-1. Find the previous digest: `docker image ls --digests ghcr.io/zucchinistockton/goods24-api` on c4, or the GitHub Actions run of the previous good commit.
+1. Find the previous digest: the last `deployed` block before the bad one in `/opt/kesiv/image-history.log` (one `repo@sha256:` per container), `docker image ls --digests ghcr.io/zucchinistockton/goods24-api` on c4, or the GitHub Actions run of the previous good commit.
 2. Pin it in `/opt/kesiv/deploy/.env` (login to GHCR first if the image is not local):
    `API_IMAGE=ghcr.io/zucchinistockton/goods24-api@sha256:<digest>` and `WEB_IMAGE=ghcr.io/zucchinistockton/goods24-web@sha256:<digest>`.
 3. `docker compose -f docker-compose.yml -f docker-compose.prod.yml --env-file .env up -d --wait` (do NOT use `scripts/prod.sh deploy` while pinned: it pulls `api web`, which is fine for digests but remember to unpin).
 4. Unpin (set back to `:main`) after the fix is merged and deployed.
+
+## Disk space (issue #129)
+
+c4 shares one disk with its LXD host (22 GB; 5.1 GB free on 2026-12-10): Docker images, the Postgres and
+Redis volumes, BEpusdt's container log and the local backups all live on it, and a full disk stops payments.
+The reconcile tick (api) sends the platform staff a Telegram alert "URGENT: server disk almost full" (event
+"Payment needs review") when less than 15 % or 3 GB is free, at most every 6 h. First aid: `docker image prune -f`
+(dangling images only; keep the tagged rollback images), `journalctl --vacuum-size=100M`, local backups under
+`/opt/kesiv/backups` once their off-site copy is verified (`OFFSITE_VERIFIED`), and the BEpusdt log trim (USDT section below).
 
 ## Backups and restore
 
@@ -156,6 +165,13 @@ Operations: BEpusdt retries a failed paid notify 10 times with back-off (2, 4, 8
 reaches `manual_review` (amount or re-query mismatch, late payment) is resolved by staff; the on-chain
 transaction hash is in the payment record (`block_transaction_id`). Back up the `bepusdt_data` volume with
 the other volumes (it only holds addresses, settings and trade history, no private keys).
+
+Logs (issue #129): BEpusdt writes `/var/log/bepusdt/{task,bepusdt}.log` inside its container (no volume, no
+rotation); by 2026-12-10 `task.log` was 283 MB, mostly chain-scan warnings for Polygon, whose free RPC now asks
+for a paid plan (switching the Polygon wallet off in Crypto wallets stops that scan). `scripts/prod.sh
+install-log-trim` installs `/opt/kesiv/trim-bepusdt-log.sh` with an hourly cron (`/etc/cron.d/kesiv-bepusdt-log`,
+log `/var/log/kesiv-bepusdt-trim.log`): above 50 MB the head is cut in place with `fallocate --collapse-range`,
+keeping the last 5 MB. The files are opened O_APPEND, so no line written meanwhile is lost.
 
 ## Xiaodou EPay relay (since 2026-11-09)
 

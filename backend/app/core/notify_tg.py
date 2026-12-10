@@ -66,6 +66,7 @@ TEXTS: dict[str, dict[str, str]] = {
         "label.urgent_reminder": "URGENT: buyer reminder",
         "label.urgent_direct_verify": "URGENT: Stripe verification needed",
         "label.urgent_no_gateway": "URGENT: no payment gateway available",
+        "label.urgent_disk_low": "URGENT: server disk almost full",
         "label.test": "Test",
         "test.body": "Test message from your store settings.",
         "order.no": "Order {no}",
@@ -125,6 +126,9 @@ TEXTS: dict[str, dict[str, str]] = {
         "gw.unreachable_hint": "New orders fall through to the next gateway",
         "gw.none": "No payment gateway accepted the order: buyers cannot pay",
         "gw.none_hint": "Check every gateway in Payment gateways now",
+        "ops.disk_low": "Server disk: {free} GB free of {total} GB ({pct} %)",
+        "ops.disk_low_hint": "Payments and orders stop when it is full: free space now (old "
+        "images, logs, backups; docs/production.md)",
         "large.line": "Large payment {amount} via {label} (previous 30-day max {prev})",
         "large.deposit": "Deposit due now {required}; paid {deposit}; short {short}: "
         "pay within 48 h or new orders are refused",
@@ -150,6 +154,7 @@ TEXTS: dict[str, dict[str, str]] = {
         "label.large_payment": "大额付款",
         "label.urgent_direct_verify": "紧急：需要完成 Stripe 验证",
         "label.urgent_no_gateway": "紧急：没有可用的支付网关",
+        "label.urgent_disk_low": "紧急：服务器磁盘即将写满",
         "label.test": "测试",
         "test.body": "这是一条来自店铺设置的测试消息。",
         "order.no": "订单 {no}",
@@ -204,6 +209,9 @@ TEXTS: dict[str, dict[str, str]] = {
         "gw.unreachable_hint": "新订单会自动切换到下一个网关",
         "gw.none": "没有任何支付网关接受该订单：买家无法付款",
         "gw.none_hint": "请立即检查所有支付网关",
+        "ops.disk_low": "服务器磁盘：剩余 {free} GB / 共 {total} GB（{pct}%）",
+        "ops.disk_low_hint": "磁盘写满后支付和订单都会中断："
+        "请立即清理空间（旧镜像、日志、备份；见 docs/production.md）",
         "large.line": "大额付款 {amount}，网关 {label}（此前 30 天最大 {prev}）",
         "large.deposit": "当前应缴保证金 {required}；已缴 {deposit}；差额 {short}："
         "请在 48 小时内补缴，否则新订单将被拒绝",

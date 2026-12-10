@@ -6,6 +6,16 @@ Update this file in every PR. Phases are defined in [review-v2.md §8](review-v2
 
 **Hand-off 2026-11-18 (after PR #49; the owner's order #29 → #30 → #31 is done on the demo). START HERE.**
 
+- **2026-12-10 Deploy history with digests, BEpusdt log trim, disk alert (`fix/ops-deploy-history`, issue #129).**
+  `scripts/prod.sh deploy` wrote only the image ids that ran BEFORE a deploy (the last hand-written entries stop at
+  #125). It now appends a `pre-deploy` and a `deployed` block (time, api revision, optional `DEPLOY_NOTE`, every
+  container with its image reference and content digest); `scripts/prod.sh record-images` does the same by hand.
+  BEpusdt's own `task.log` (no volume, no rotation, 283 MB, mostly Polygon RPC warnings) gets an hourly trim on c4
+  (`deploy/trim-bepusdt-log.sh` via `scripts/prod.sh install-log-trim`: above 50 MB keep the last 5 MB, cut in place
+  with `fallocate --collapse-range`, safe for the O_APPEND writer; tested against a concurrent appender). The
+  reconcile tick sends platform staff a Telegram alert when the shared host disk is below 15 % / 3 GB free (at most
+  every 6 h). Runbook: `docs/production.md` "Disk space", "USDT" logs, "Update", "Rollback". Tests:
+  `tests/test_disk_alert.py`.
 - **2026-12-10 Exits for held orders (`fix/held-order-exits`, issue #131 item 1 / #130 item 3, ADR-058).** (1) A
   staff price change while the buyer's pay attempt is open now asks for a confirmation (409 `reprice_open_payment`,
   the console confirms and resends); the audit row keeps the exact old subtotal / fee. (2) A payment of the price

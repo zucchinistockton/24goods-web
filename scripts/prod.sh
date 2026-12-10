@@ -9,6 +9,8 @@
 #   scripts/prod.sh backup                run a backup on c4 now and copy it to /root/kesiv-backups/
 #   scripts/prod.sh install-backup-cron   nightly backup on c4 (03:30), 14-day retention
 #   scripts/prod.sh smoke                 read-only checks against https://shop.kesiv.com
+#   scripts/prod.sh record-images [label] append the running images + digests to image-history.log
+#   scripts/prod.sh install-log-trim      hourly trim of BEpusdt's own log files on c4 (>50 MB -> last 5 MB)
 #
 # Secrets (never in git): /root/.secrets/{c4_ssh_pw,ghcr_token,zpay.env,prod-certs/}. See docs/production.md.
 set -euo pipefail
@@ -91,7 +93,7 @@ cmd_deploy() {
   trap ghcr_logout EXIT
   ghcr_login
   # remember what ran before, for rollback (docs/production.md)
-  rsh "$DC images --format '{{.ContainerName}} {{.Repository}}:{{.Tag}} {{.ID}}' >> $REMOTE/image-history.log 2>/dev/null || true; date -u +%FT%TZ >> $REMOTE/image-history.log"
+  record_images pre-deploy || c_warn "image history (pre-deploy) not written"
   rsh "$DC pull --quiet api web"
   # Migrate FIRST, as a one-off with the new image, while the old release keeps serving: a failed
   # migration aborts here instead of after compose has already removed the running containers
@@ -102,10 +104,34 @@ cmd_deploy() {
   rsh "$DC up -d --wait --wait-timeout 300 --remove-orphans"
   ghcr_logout
   trap - EXIT
+  # what runs NOW, with content digests (issue #129: only the pre-deploy ids were kept, so the log
+  # never showed which build a deploy put live)
+  record_images deployed || c_warn "image history (deployed) not written"
   rsh "docker image prune -f >/dev/null"
   rsh "$DC ps"
   c_ok "deploy ok. Run: scripts/prod.sh smoke"
 }
+
+# One block per call in $REMOTE/image-history.log:
+#   <UTC time> <label> api=<git revision> <DEPLOY_NOTE>
+#     <container> <image reference> <repo digest (or image id when the image has none)>
+# DEPLOY_NOTE (optional, e.g. "#137 held-order exits") is reduced to a safe character set.
+record_images() {
+  local label="$1" note
+  note=$(printf '%s' "${DEPLOY_NOTE:-}" | tr -cd 'A-Za-z0-9 #()+.,:/_-' | cut -c1-120)
+  rsh "bash -s -- '$label' '$note' >> $REMOTE/image-history.log" <<'EOF'
+set -u
+rev=$(docker inspect --format '{{ index .Config.Labels "org.opencontainers.image.revision" }}' goods24-api-1 2>/dev/null | cut -c1-7)
+echo "$(date -u +%FT%TZ) $1 api=${rev:-unknown} $2"
+for c in $(docker ps --filter label=com.docker.compose.project=goods24 --format '{{.Names}}' | sort); do
+  img=$(docker inspect --format '{{.Image}}' "$c")
+  ref=$(docker inspect --format '{{.Config.Image}}' "$c")
+  dig=$(docker image inspect --format '{{if .RepoDigests}}{{index .RepoDigests 0}}{{else}}{{.Id}}{{end}}' "$img")
+  echo "  $c $ref $dig"
+done
+EOF
+}
+cmd_record_images() { record_images "${1:-manual}"; rsh "tail -n 12 $REMOTE/image-history.log"; }
 
 cmd_status() {
   rsh "$DC ps -a; echo; df -h $REMOTE | tail -1; free -m | head -2; echo; docker inspect --format '{{.Name}} {{.Config.Image}} {{ index .Config.Labels \"org.opencontainers.image.revision\" }}' \$(docker ps -q --filter label=com.docker.compose.project=goods24) 2>/dev/null | sed 's#^/##'"
@@ -157,6 +183,17 @@ cmd_install_backup_cron() {
     '30 3 * * * root $REMOTE/backup.sh >> /var/log/kesiv-backup.log 2>&1' > /etc/cron.d/kesiv-backup && chmod 644 /etc/cron.d/kesiv-backup"
   rsh "test -x /usr/sbin/cron -o -x /usr/sbin/crond" || c_warn "cron daemon not found on c4: apt-get install -y cron"
   c_ok "nightly encrypted backup installed (03:30 UTC, no automatic pruning, log /var/log/kesiv-backup.log). Pull copies with 'scripts/prod.sh backup'."
+}
+
+# ------------------------------------------------------------------ BEpusdt log trim (issue #129)
+cmd_install_log_trim() {
+  rsh "cat > $REMOTE/trim-bepusdt-log.sh && chmod 700 $REMOTE/trim-bepusdt-log.sh" < "$ROOT/deploy/trim-bepusdt-log.sh"
+  rsh "printf '%s\n' 'SHELL=/bin/bash' 'PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin' \
+    '17 * * * * root $REMOTE/trim-bepusdt-log.sh >> /var/log/kesiv-bepusdt-trim.log 2>&1' > /etc/cron.d/kesiv-bepusdt-log && chmod 644 /etc/cron.d/kesiv-bepusdt-log"
+  rsh "test -x /usr/sbin/cron -o -x /usr/sbin/crond" || c_warn "cron daemon not found on c4: apt-get install -y cron"
+  # first run now: shows the result instead of waiting for the hour
+  rsh "$REMOTE/trim-bepusdt-log.sh | tee -a /var/log/kesiv-bepusdt-trim.log"
+  c_ok "BEpusdt log trim installed (hourly at :17; log /var/log/kesiv-bepusdt-trim.log)"
 }
 
 # ------------------------------------------------------------------ smoke (read-only)
@@ -215,7 +252,7 @@ cmd_smoke() {
   [[ $fail -eq 0 ]] && c_ok "smoke: all checks passed" || die "smoke: FAILURES above"
 }
 
-usage() { sed -n '2,13p' "$0" | sed 's/^# \{0,1\}//'; exit 1; }
+usage() { sed -n '2,15p' "$0" | sed 's/^# \{0,1\}//'; exit 1; }
 
 cmd="${1:-}"; [[ $# -gt 0 ]] && shift
 case "$cmd" in
@@ -227,5 +264,7 @@ case "$cmd" in
   backup) cmd_backup ;;
   install-backup-cron) cmd_install_backup_cron ;;
   smoke) cmd_smoke ;;
+  record-images) cmd_record_images "$@" ;;
+  install-log-trim) cmd_install_log_trim ;;
   *) usage ;;
 esac
