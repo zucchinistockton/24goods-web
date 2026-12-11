@@ -13,7 +13,13 @@ from typing import Literal
 from pydantic import BaseModel, Field, field_validator
 
 from app.core.settings_v5 import (
+    CONTACT_KINDS,
+    CONTACT_LABEL,
+    CONTACT_URL,
+    CONTACT_URL_LEN,
+    CONTACT_VALUE,
     LOCALES,
+    MAX_CONTACTS,
     MAX_STAFF_IPS,
     TG_CHAT_ID,
     TURNSTILE_ACTIONS,
@@ -302,6 +308,55 @@ class SeoIn(BaseModel):
         )
         if not ok or any(c.isspace() or c in '"<>\\' for c in v):
             raise ValueError("og_image must be empty, a /path or an https:// URL")
+        return v
+
+
+class ContactItemIn(BaseModel):
+    """One fallback contact channel (owner 2026-12-11). Public data by design — never put a
+    personal address here that the shop does not want on its site."""
+
+    kind: str = "other"
+    label: str = Field("", max_length=CONTACT_LABEL)
+    value: str = Field("", max_length=CONTACT_VALUE)
+    url: str = Field("", max_length=CONTACT_URL_LEN)
+
+    @field_validator("kind")
+    @classmethod
+    def _k(cls, v: str) -> str:
+        if v not in CONTACT_KINDS:
+            raise ValueError(f"kind must be one of {', '.join(CONTACT_KINDS)}")
+        return v
+
+    @field_validator("label", "value")
+    @classmethod
+    def _t(cls, v: str) -> str:
+        return v.strip()
+
+    @field_validator("url")
+    @classmethod
+    def _u(cls, v: str) -> str:
+        v = v.strip()
+        if v and not CONTACT_URL.match(v):
+            raise ValueError("url must be an https:// link")
+        return v
+
+
+class ContactsIn(BaseModel):
+    presales_enabled: bool | None = None
+    on_failure_enabled: bool | None = None
+    note_i18n: dict[str, str] | None = None
+    items: list[ContactItemIn] | None = Field(None, max_length=MAX_CONTACTS)
+
+    @field_validator("note_i18n")
+    @classmethod
+    def _n(cls, v: dict[str, str] | None) -> dict[str, str] | None:
+        return _i18n(v, 200)
+
+    @field_validator("items")
+    @classmethod
+    def _i(cls, v: list[ContactItemIn] | None) -> list[ContactItemIn] | None:
+        if v is not None and any(not (i.value or i.url) for i in v):
+            raise ValueError("each contact needs a handle or an https:// link")
         return v
 
 

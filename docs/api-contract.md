@@ -777,3 +777,22 @@ after-sales and follow-up threads down a list ordered by activity. A pin fixes t
 - `GET /conversations` and `GET /admin/conversations` now order by *pinned first, then
   `updated_at` desc, then id* — paging is unchanged. (Unrelated to `…/pins`, which lists pinned
   **messages** inside one thread.)
+
+## Fallback contact channels (owner 2026-12-11)
+
+Settings section `contacts` (admin `GET|PUT /api/v1/admin/site`, admin role only):
+`presales_enabled`, `on_failure_enabled`, `note_i18n`, `items[] {kind, label, value, url}`.
+`kind` ∈ telegram | whatsapp | wechat | qq | line | email | discord | phone | other; at most 8
+items; each needs a handle or an `https://` link (`http://`, `javascript:` and friends are
+refused by the schema and stripped by the normalizer); label ≤40, value ≤120, url ≤300, note ≤200.
+
+`GET /api/v1/site` → `contacts {presales, on_failure, note, items[] {kind, label, value, url,
+name}}`. `name` is the label or the localized name of the kind. **`note` and `items` are empty
+while both uses are off**, so turning the feature off removes the data from the public payload.
+
+When an order's placement fails (out of stock after payment, or a failed upstream purchase →
+`manual_review`) and `on_failure_enabled` is set with at least one channel, the delivery worker
+posts one extra system message into the buyer's conversation: `payload {event:
+"contact_channels", order_id}` with the channel list as **text in the buyer's language** — once
+per order. The client must NOT define a `chat.system.contact_channels` key: that text is the
+message.

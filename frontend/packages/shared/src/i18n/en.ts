@@ -377,6 +377,9 @@ export default {
       bytes: '{size}',
       loadFailed: 'Could not load the file',
     },
+    // NB: there is deliberately no `contact_channels` key. That system message carries the shop's
+    // live contact list as server-composed text in the buyer's language (owner 2026-12-11); a key
+    // here would replace it with a generic line.
     system: {
       message_pinned: '{name} pinned a message',
       message_unpinned: '{name} unpinned a message',

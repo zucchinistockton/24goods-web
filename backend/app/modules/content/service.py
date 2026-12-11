@@ -30,6 +30,7 @@ from app.modules.common.sitedefaults import (
     auto_confirm_hours,
 )
 from app.modules.common.views import iso
+from app.modules.content import contacts
 from app.modules.content.schemas import ArticleIn, ArticlePatch, SiteIn
 from app.modules.content.site import tenant_settings
 from app.modules.payments.channels import admin_channels, fee_whole
@@ -49,6 +50,7 @@ V5_SECTIONS = (
     "resellers",
     "audit",
     "seo",
+    "contacts",
 )
 
 
@@ -187,6 +189,8 @@ async def _public_v5(
             "manual_eta_hours": delivery["manual_eta_hours"],
             "manual_note": pick(delivery["manual_note_i18n"], lang),
         },
+        # other platforms to reach us on; empty while the owner has both uses off
+        "contacts": contacts.public_view(ts, lang),
         "email_verify_on_register": bool(sec["email_verify_on_register"]),
         # storefront: added by the reseller work (review-v5 §7)
     }

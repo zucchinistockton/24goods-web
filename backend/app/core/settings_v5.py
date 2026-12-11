@@ -193,6 +193,17 @@ DEFAULTS: dict[str, dict[str, Any]] = {
     "audit": {
         "retention_days": 365,
     },
+    # Fallback contact channels (owner 2026-12-11): the other platforms a buyer can reach us on.
+    # The chat thread is otherwise the only channel, which leaves a buyer stranded when an order's
+    # placement fails. Both uses are off until the owner turns them on:
+    #   presales_enabled   -> shown before a sale (chat welcome)
+    #   on_failure_enabled -> sent into the thread, and shown on the order, when placement fails
+    "contacts": {
+        "presales_enabled": False,
+        "on_failure_enabled": False,
+        "note_i18n": {},  # optional line above the list; a default is used when empty
+        "items": [],  # [{kind, label, value, url}], see norm_contacts
+    },
     # SEO (review-v5.2 §6). indexing_enabled=false -> noindex everywhere + robots Disallow: /
     "seo": {
         "indexing_enabled": True,
@@ -233,6 +244,54 @@ _ENUMS: dict[tuple[str, str], tuple[str, ...]] = {
 MAX_STAFF_IPS = 50
 MAX_TG_CHATS = 10
 TG_CHAT_ID = re.compile(r"^-?[0-9]{1,20}$")
+
+# Contact channels (owner 2026-12-11). `kind` only picks an icon/label; the handle is free text.
+CONTACT_KINDS = (
+    "telegram",
+    "whatsapp",
+    "wechat",
+    "qq",
+    "line",
+    "email",
+    "discord",
+    "phone",
+    "other",
+)
+MAX_CONTACTS = 8
+CONTACT_LABEL = 40
+CONTACT_VALUE = 120
+CONTACT_URL_LEN = 300
+# https only, and only a plausible URL: this string ends up as a link in a buyer's browser, so
+# `javascript:`, `data:` and friends must never survive the normalizer.
+CONTACT_URL = re.compile(rf"^https://[A-Za-z0-9._~:/?#\[\]@!$&'()*+,;=%-]{{3,{CONTACT_URL_LEN}}}$")
+
+
+def norm_contacts(raw: Any) -> list[dict[str, str]]:
+    """Normalize ``contacts.items``: unknown kinds become ``other``, a non-https URL is dropped
+    (not the whole row), an entry with neither a handle nor a URL is useless and is skipped."""
+    out: list[dict[str, str]] = []
+    for item in raw if isinstance(raw, list) else []:
+        if not isinstance(item, dict):
+            continue
+        kind = item.get("kind")
+        label = item.get("label")
+        value = item.get("value")
+        url = item.get("url")
+        url = url.strip() if isinstance(url, str) else ""
+        row = {
+            "kind": kind if kind in CONTACT_KINDS else "other",
+            "label": label.strip()[:CONTACT_LABEL] if isinstance(label, str) else "",
+            "value": value.strip()[:CONTACT_VALUE] if isinstance(value, str) else "",
+            "url": url if CONTACT_URL.match(url) else "",
+        }
+        if not row["value"] and not row["url"]:
+            continue
+        out.append(row)
+        if len(out) >= MAX_CONTACTS:
+            break
+    return out
+
+
 IPNet = ipaddress.IPv4Network | ipaddress.IPv6Network
 
 
@@ -284,6 +343,8 @@ def _norm_value(name: str, key: str, default: Any, raw: Any) -> Any:
             return default
         return raw
     if isinstance(default, list):
+        if (name, key) == ("contacts", "items"):  # a list of objects, not of strings
+            return norm_contacts(raw)
         if not isinstance(raw, list):
             return copy.deepcopy(default)
         items = [x for x in raw if isinstance(x, str)]

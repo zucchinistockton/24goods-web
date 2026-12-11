@@ -156,6 +156,16 @@ export default {
     pin: 'Pin',
     unpin: 'Unpin',
   },
+  // Fallback contact channels (owner 2026-12-11). The server composes the chat message; these
+  // strings are for the cards in chat and on an order.
+  contacts: {
+    title: 'Other ways to reach us',
+    stuckTitle: 'Need us sooner?',
+    copy: 'Copy',
+    copied: 'Copied',
+    copyFailed: 'Could not copy — select the text instead',
+    open: 'Open',
+  },
   orders: {
     title: 'My orders',
     empty: 'No orders yet',
