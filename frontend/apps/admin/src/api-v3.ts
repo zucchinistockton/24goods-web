@@ -31,7 +31,9 @@ export interface ProductSubscription {
   telegram_reminders: boolean
 }
 export interface ProductDeliveryFields {
+  /** the fallback labels (any language); `delivery_format_i18n` holds them per language (ADR-061) */
   delivery_format: string | null
+  delivery_format_i18n: I18nText
   delivery_separator: string | null
   redeem_url: string | null
   usage_i18n: I18nText

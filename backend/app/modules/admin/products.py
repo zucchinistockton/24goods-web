@@ -20,7 +20,7 @@ from app.modules.catalog import preorder as preorder_svc
 from app.modules.catalog.categories import category_slugs
 from app.modules.catalog.service import apply_search, prepare_search, product_stock
 from app.modules.common.vcc import VCC_MODE, ensure_sellable, vcc_sales_enabled
-from app.modules.common.views import admin_product_view
+from app.modules.common.views import admin_product_view, split_labels
 
 
 def _floor(value: str) -> int:
@@ -123,6 +123,19 @@ def _card_format(p: Product) -> None:
         p.delivery_format = p.delivery_format or "Plan----Account----Supplier order"
 
 
+def _same_label_count(p: Product) -> None:
+    """The labels name the parts of a delivered card in order, in every language: a language with
+    another number of labels would put the names on the wrong values (ADR-061)."""
+    sep = p.delivery_separator or "----"
+    texts = [p.delivery_format, *(p.delivery_format_i18n or {}).values()]
+    counts = {len(split_labels(t, sep)) for t in texts if t}
+    if len(counts) > 1:
+        raise Validation(
+            "Every language needs the same number of delivery labels",
+            code="delivery_format_mismatch",
+        )
+
+
 async def create(
     db: AsyncSession, body: ProductIn, admin: User, ip: str | None, settings: Settings | None = None
 ) -> Product:
@@ -152,6 +165,7 @@ async def create(
         sold=0,
         created_by=admin.id,
         delivery_format=body.delivery_format,
+        delivery_format_i18n=body.delivery_format_i18n,
         delivery_separator=body.delivery_separator,
         redeem_url=body.redeem_url,
         usage_i18n=body.usage_i18n,
@@ -173,6 +187,7 @@ async def create(
         ),
     )
     _card_format(p)
+    _same_label_count(p)
     db.add(p)
     await db.flush()
     await audit(
@@ -273,6 +288,8 @@ async def patch(
     if "buyer_input" in data:  # explicit null clears the popup
         bi = body.buyer_input
         p.buyer_input = bi.model_dump() if bi is not None else None
+    if data.get("delivery_format_i18n") is not None:  # {} clears it
+        p.delivery_format_i18n = data["delivery_format_i18n"]
     if data.get("usage_i18n") is not None:
         p.usage_i18n = data["usage_i18n"]
         p.usage_html_i18n = render_i18n(data["usage_i18n"])
@@ -280,6 +297,7 @@ async def patch(
         # owner decision 2026-11-17: a virtual-card product can never be (re)activated
         ensure_sellable(settings, p.delivery_mode)
     _card_format(p)
+    _same_label_count(p)
     p.price_minor, p.floor_price_minor = price, floor
     await audit(
         db,

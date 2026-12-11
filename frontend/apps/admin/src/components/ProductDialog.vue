@@ -36,9 +36,11 @@ import {
   afterSalesToForm,
   afterSalesValid,
   formatLabels,
+  hasCjk,
   isSeparator,
   isValidRedeemUrl,
   joinFormat,
+  labelCountMismatch,
   presetFor,
   splitCard,
   type AfterSalesUnit,
@@ -114,7 +116,10 @@ const { t } = useI18n()
 const tab = ref<'en' | 'zh-CN'>('en')
 const usageTab = ref<'en' | 'zh-CN'>('en')
 const preset = ref<FormatPresetKey>('card')
+/** delivery labels per buyer language (ADR-061), one per line */
 const labelsText = ref('')
+const labelsTextZh = ref('')
+const labelsTab = ref<'en' | 'zh-CN'>('en')
 const sample = ref('')
 const asUnit = ref<AfterSalesUnit>('default')
 const asValue = ref(1)
@@ -180,9 +185,23 @@ watch(
     form.status = p && p.status !== 'archived' ? p.status : 'draft'
     form.images = [...(p?.images ?? d?.images ?? [])]
     form.separator = p?.delivery_separator && isSeparator(p.delivery_separator) ? p.delivery_separator : DEFAULT_SEPARATOR
-    const labels = formatLabels(p?.delivery_format, form.separator)
-    preset.value = p?.delivery_format ? presetFor(labels) : 'card'
-    labelsText.value = (labels.length ? labels : ['Card code']).join('\n')
+    let en = formatLabels(p?.delivery_format_i18n?.en, form.separator)
+    let zh = formatLabels(p?.delivery_format_i18n?.['zh-CN'], form.separator)
+    if (!en.length && !zh.length) {
+      // a product from before ADR-061 has one text in either language: show it where it belongs
+      const legacy = formatLabels(p?.delivery_format, form.separator)
+      if (hasCjk(p?.delivery_format)) zh = legacy
+      else en = legacy
+    }
+    if (!en.length && !zh.length) {
+      const card = FORMAT_PRESETS[0]
+      en = [...card.labels]
+      zh = [...card.zh]
+    }
+    preset.value = presetFor(en.length ? en : zh)
+    labelsText.value = en.join('\n')
+    labelsTextZh.value = zh.join('\n')
+    labelsTab.value = en.length || !zh.length ? 'en' : 'zh-CN'
     sample.value = ''
     form.redeem_url = p?.redeem_url ?? ''
     form.usage_en = p?.usage_i18n?.en ?? ''
@@ -229,22 +248,29 @@ const marginNeg = computed(() => (margin.value ?? 0) < 0)
 const marginText = computed(() => (margin.value === null ? '' : `¥${minorToYuan(margin.value)}${marginP.value !== null ? ` (${marginP.value}%)` : ''}`))
 const marginP = computed(() => marginPct(isValidAmount(form.price) ? yuanToMinor(form.price) : null, cost.value.trim() ? yuanToMinor(cost.value) : null))
 
-const labels = computed(() =>
-  labelsText.value
+const lines = (text: string) =>
+  text
     .split(/\r?\n/)
     .map((l) => l.trim())
-    .filter(Boolean),
-)
+    .filter(Boolean)
+const labels = computed(() => lines(labelsText.value))
+const labelsZh = computed(() => lines(labelsTextZh.value))
+const labelMismatch = computed(() => labelCountMismatch(labels.value, labelsZh.value))
+/** the preview follows the language tab (an empty language shows the other one, as buyers see it) */
+const shown = computed(() => (labelsTab.value === 'zh-CN' ? (labelsZh.value.length ? labelsZh.value : labels.value) : labels.value.length ? labels.value : labelsZh.value))
 function resetEta() {
   eta.value = null
 }
 function onPreset(k: FormatPresetKey) {
   const p = FORMAT_PRESETS.find((x) => x.key === k)
-  if (p) labelsText.value = p.labels.join('\n')
+  if (p) {
+    labelsText.value = p.labels.join('\n')
+    labelsTextZh.value = p.zh.join('\n')
+  }
   sample.value = ''
 }
-const sampleLine = computed(() => sample.value || (labels.value.length ? labels.value.map((_, i) => `value${i + 1}`).join(form.separator) : 'ABCD-1234'))
-const preview = computed(() => splitCard(sampleLine.value, labels.value, form.separator, (n) => t('delivery.fieldN', { n })))
+const sampleLine = computed(() => sample.value || (shown.value.length ? shown.value.map((_, i) => `value${i + 1}`).join(form.separator) : 'ABCD-1234'))
+const preview = computed(() => splitCard(sampleLine.value, shown.value, form.separator, (n) => t('delivery.fieldN', { n })))
 function onAfterSalesUnit(u: AfterSalesUnit) {
   asValue.value = u === 'hours' ? 24 : 1
 }
@@ -257,6 +283,7 @@ function validate(): boolean {
   else if (!e.price && compareAmount(form.floor_price, form.price) === 1) e.floor_price = t('products.v.floorAbovePrice')
   if (!form.category) e.category = t('products.v.categoryRequired')
   if (!isValidRedeemUrl(form.redeem_url)) e.redeem_url = t('delivery.redeemInvalid')
+  if (labelMismatch.value) e.labels = t('delivery.labelsMismatch', { en: labels.value.length, zh: labelsZh.value.length })
   if (!afterSalesValid(asUnit.value, asValue.value)) e.after_sales = t(`delivery.invalid.${asUnit.value}`)
   if (sub.on && (!Number.isInteger(sub.grace) || sub.grace < 0 || sub.grace > 30)) e.sub = t('subscription.graceInvalid')
   if (sub.on && sub.policy === 'fixed_days' && (!Number.isInteger(sub.days) || sub.days < 1 || sub.days > 366)) e.sub = t('subscription.daysInvalid')
@@ -291,7 +318,9 @@ function payload(): AdminProductInputV3 & { preorder: AdminPreorder | null; manu
     delivery_eta_hours: form.delivery_mode === 'manual' ? eta.value : null,
     cost_minor: cost.value.trim() ? yuanToMinor(cost.value) : null,
     source_url: sourceUrl.value.trim() || null,
-    delivery_format: joinFormat(labels.value, form.separator),
+    // the fallback text is the English labels (the source locale), else the Chinese ones
+    delivery_format: joinFormat(labels.value, form.separator) ?? joinFormat(labelsZh.value, form.separator),
+    delivery_format_i18n: { en: joinFormat(labels.value, form.separator) ?? '', 'zh-CN': joinFormat(labelsZh.value, form.separator) ?? '' },
     delivery_separator: form.separator,
     redeem_url: form.redeem_url.trim() || null,
     usage_i18n: usage,
@@ -556,9 +585,17 @@ async function removeImage(url: string) {
           </el-select>
         </el-form-item>
       </div>
-      <el-form-item :label="t('delivery.labels')">
-        <el-input v-model="labelsText" type="textarea" :rows="Math.max(2, labels.length + 1)" spellcheck="false" @input="preset = 'custom'" />
-        <div class="hint muted">{{ t('delivery.labelsHint') }}</div>
+      <el-form-item :label="t('delivery.labels')" :error="errors.labels">
+        <el-tabs v-model="labelsTab" class="full">
+          <el-tab-pane :label="t('products.form.tabEn')" name="en">
+            <el-input v-model="labelsText" type="textarea" :rows="Math.max(2, labels.length + 1)" spellcheck="false" @input="preset = 'custom'" />
+          </el-tab-pane>
+          <el-tab-pane :label="t('products.form.tabZh')" name="zh-CN">
+            <el-input v-model="labelsTextZh" type="textarea" :rows="Math.max(2, labelsZh.length + 1)" spellcheck="false" @input="preset = 'custom'" />
+          </el-tab-pane>
+        </el-tabs>
+        <div v-if="labelMismatch" class="hint warn" role="alert">{{ t('delivery.labelsMismatch', { en: labels.length, zh: labelsZh.length }) }}</div>
+        <div class="hint muted">{{ t('delivery.labelsHint') }} {{ t('delivery.labelsLangHint') }}</div>
       </el-form-item>
       <el-form-item :label="t('delivery.sample')">
         <el-input v-model="sample" :placeholder="sampleLine" spellcheck="false" class="mono" />
@@ -725,6 +762,9 @@ async function removeImage(url: string) {
   font-size: 12px;
   line-height: 1.4;
   margin-top: 4px;
+}
+.hint.warn {
+  color: var(--el-color-warning-dark-2, var(--el-color-warning));
 }
 .images {
   display: flex;

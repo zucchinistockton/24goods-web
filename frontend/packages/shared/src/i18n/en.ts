@@ -114,6 +114,7 @@ export default {
     half_check_required: 'Check your eligibility for the half-price plan first',
     half_check_invalid: 'The eligibility check expired or was already used. Please check again.',
     half_check_not_required: 'This item needs no eligibility check',
+    delivery_format_mismatch: 'Every language needs the same number of delivery labels, in the same order',
     half_check_unavailable: 'The eligibility check is unavailable right now. Please try again later.',
     half_check_refused: 'Half-price eligibility was declined for this order',
     variant_options_taken: 'A variant with this plan and region already exists',

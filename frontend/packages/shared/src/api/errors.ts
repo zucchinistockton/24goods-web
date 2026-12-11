@@ -137,6 +137,7 @@ export const API_ERROR_CODES = [
   'half_check_confirm_required',
   'variant_unpriced',
   'price_below_cost',
+  'delivery_format_mismatch',
   'fx_rate_missing',
   'source_options_mismatch',
   'source_plan_mixed',

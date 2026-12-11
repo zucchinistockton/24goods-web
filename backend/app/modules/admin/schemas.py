@@ -7,6 +7,7 @@ from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 
+from app.core.i18n import SUPPORTED as SUPPORTED_LANGS
 from app.modules.inventory.service import end_of_day
 
 _FILE_URL = re.compile(
@@ -90,6 +91,21 @@ def _format(value: str | None) -> str | None:
     return v or None
 
 
+def _format_i18n(value: dict[str, str] | None) -> dict[str, str] | None:
+    """Delivery labels per locale (ADR-061), each checked like ``delivery_format``; empty entries
+    are dropped, so ``{}`` clears the map."""
+    if value is None:
+        return None
+    out: dict[str, str] = {}
+    for lang, text in value.items():
+        if lang not in SUPPORTED_LANGS:
+            raise ValueError("delivery_format_i18n accepts en and zh-CN only")
+        f = _format(text)
+        if f:
+            out[lang] = f
+    return out
+
+
 class BuyerInputConfig(BaseModel):
     """products.buyer_input: the "Order information" popup (docs/review-v4.md §4)."""
 
@@ -147,6 +163,7 @@ class ProductIn(BaseModel):
     category: str
     status: Literal["active", "draft"] = "active"
     delivery_format: str | None = None
+    delivery_format_i18n: dict[str, str] = Field(default_factory=dict)
     delivery_separator: str = "----"
     redeem_url: str | None = None
     usage_i18n: dict[str, str] = Field(default_factory=dict)
@@ -172,6 +189,11 @@ class ProductIn(BaseModel):
     @classmethod
     def _df(cls, v: str | None) -> str | None:
         return _format(v)
+
+    @field_validator("delivery_format_i18n")
+    @classmethod
+    def _dfi(cls, v: dict[str, str]) -> dict[str, str]:
+        return _format_i18n(v) or {}
 
     @field_validator("delivery_separator")
     @classmethod
@@ -272,6 +294,7 @@ class ProductPatch(BaseModel):
     category: str | None = None
     status: Literal["active", "draft"] | None = None
     delivery_format: str | None = None
+    delivery_format_i18n: dict[str, str] | None = None  # {} clears it
     delivery_separator: str | None = None
     redeem_url: str | None = None
     usage_i18n: dict[str, str] | None = None
@@ -295,6 +318,11 @@ class ProductPatch(BaseModel):
     @classmethod
     def _df(cls, v: str | None) -> str | None:
         return _format(v)
+
+    @field_validator("delivery_format_i18n")
+    @classmethod
+    def _dfi(cls, v: dict[str, str] | None) -> dict[str, str] | None:
+        return _format_i18n(v)
 
     @field_validator("delivery_separator")
     @classmethod

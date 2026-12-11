@@ -6,6 +6,15 @@ Update this file in every PR. Phases are defined in [review-v2.md §8](review-v2
 
 **Hand-off 2026-11-18 (after PR #49; the owner's order #29 → #30 → #31 is done on the demo). START HERE.**
 
+- **2026-12-11 Batch 2 PR7: delivery labels per language (`feat/delivery-labels-i18n`, issue #131 §4, ADR-061,
+  migration 0045).** `products.delivery_format_i18n` (`{en?, zh-CN?}`); the product view's `delivery_format` and the
+  order's `delivery_info.format_labels` use the buyer's language, else the old `delivery_format`. Create / patch
+  refuse labels whose count differs between languages (`delivery_format_mismatch`). The migration gives the API's
+  English defaults (`Card code`, the direct and card-mode defaults) their Chinese labels; staff-typed labels are left
+  alone. Console: English / Chinese label tabs, bilingual presets (+ redeem code, Apple ID), a mismatch warning that
+  blocks saving. Tests: `test_delivery_format_i18n.py` (buyer language incl. delivered order labels, fallback, count
+  rule incl. separator changes, input validation, cross-tenant patch refused, the migration backfill), admin unit tests.
+  **After deploy:** staff add English labels to the 6 products whose labels are Chinese only.
 - **2026-12-11 Batch 2 PR6: zzshu subscription lookup as fallback and shadow of the half-price preflight
   (`feat/halfcheck-standby`, issue #131 §2, ADR-060, owner decision "fallback + shadow").** `ZzshuSupplier.half_price_check`
   reads `POST /tools/subscription-lookup` (read-only, free; only the verdict fields are kept, the e-mail and

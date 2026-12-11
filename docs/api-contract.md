@@ -74,7 +74,7 @@ type ProductSummary = {
 };
 type Product = ProductSummary & {
   description: string; images: string[]; status: "active" | "draft";
-  delivery_format: string | null;      // labels joined by the separator, e.g. "Account----Password----2FA----Notes"
+  delivery_format: string | null;      // labels joined by the separator, e.g. "Account----Password----2FA----Notes"; in the buyer's language (ADR-061): delivery_format_i18n[lang], else the fallback text
   delivery_separator: string;          // "----" | "|" | "," | "\t" | ":"
   redeem_url: string | null;           // https URL or site-relative path, <= 500 chars
   usage_html: string;                  // sanitized HTML, resolved to the request language
@@ -219,7 +219,7 @@ All `*_html` fields (articles, announcement, product usage) are rendered server-
 |---|---|---|---|
 | GET `/admin/stats` | — | `{orders_today, revenue_today, pending_payment, awaiting_manual, open_conversations, low_stock: ProductSummary[]}` | agent |
 | GET `/admin/products` | `q, status, page` | Paginated `AdminProduct` | agent |
-| POST `/admin/products` | `AdminProduct` fields (no id); optional `delivery_format`, `delivery_separator`, `redeem_url`, `usage_i18n`, `after_sales_hours`, `group_sort` | `AdminProduct` | admin. `redeem_url` must be `https://` (no userinfo) or a `/relative` path, ≤500 chars. `usage_i18n` markdown is sanitized to `usage_html` |
+| POST `/admin/products` | `AdminProduct` fields (no id); optional `delivery_format`, `delivery_format_i18n` (`{en?, zh-CN?}`, each like `delivery_format`; PATCH `{}` clears it; 422 `delivery_format_mismatch` when the fallback text and the languages name different numbers of labels, ADR-061), `delivery_separator`, `redeem_url`, `usage_i18n`, `after_sales_hours`, `group_sort` | `AdminProduct` | admin. `redeem_url` must be `https://` (no userinfo) or a `/relative` path, ≤500 chars. `usage_i18n` markdown is sanitized to `usage_html` |
 | PATCH `/admin/products/{id}` | partial | `AdminProduct` | admin |
 | DELETE `/admin/products/{id}` | — | `204` (soft delete → draft) | admin |
 | POST `/admin/products/{id}/images` | multipart `file` | `{url}` | admin |
