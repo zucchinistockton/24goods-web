@@ -2,8 +2,10 @@
 
 Status: **M1, M2 and M3 (`upstream_vcc` §17, `upstream_direct` §18) built**. ADR-038. Migration `0023_procurement`.
 First supplier: ZovoCard. Vendor docs (git-ignored, the repo is public):
-`docs/research/zovocard/zovocard-{openapi,cards,cdk}.md` — section numbers below (`§`) refer to
-`zovocard-openapi.md` unless marked `cdk§`.
+`docs/research/zovocard/zovocard-{direct,cards,cdk,fx,proxy}.md` — section numbers below (`§`)
+refer to `zovocard-direct.md` unless marked `cdk§`. The 2026-12-11 bundle split the old
+`zovocard-openapi.md` into `direct` (top-up + CDK, §6.18–§6.21) and `cards` (account and card
+operations, §6.1–§6.17); that directory's `README.local.md` records each refresh.
 
 Legend: **[V]** verified in the vendor docs or by a live call on 2026-11-14 · **[I]** inferred, confirm in sandbox.
 
@@ -760,7 +762,7 @@ step of `e2e/smoke.py`). Frontend: not built, the API it needs is below. Everyth
 applies unchanged (order-status check in every executing mode, `maybe_sent`, same-key replay, `request_hash`,
 replay age, recovery, reference recorded on every answer, never re-POST a known order, void failure =
 `needs_manual` `void_failed`, fail-closed cost, both breakers, production supplier writes gated by
-`APP_PROCUREMENT_ALLOW_PRODUCTION_WRITES`). The vendor flow is documented in `zovocard-openapi.md` §6.18.
+`APP_PROCUREMENT_ALLOW_PRODUCTION_WRITES`). The vendor flow is documented in `zovocard-direct.md` §6.18.
 
 ### 18.1 The buyer credential (AGENTS.md §1.1 level of care)
 
@@ -1297,7 +1299,7 @@ reasons for the three new `error_code`s.
 Owner decision 2026-11-17: let ZovoCard choose cards automatically and issue a new card when none is available,
 count the extra cost in the cost model (§19) and watch the decline / chargeback thresholds (15 % / 30 %). Part 1 is
 the engine; the console card-pool view, the card-rules editor and the risk monitor are part 2.
-Legend: [V] documented by the vendor (`docs/research/zovocard/zovocard-openapi.md` §6.18.3-§6.18.8a), [I] inferred.
+Legend: [V] documented by the vendor (`docs/research/zovocard/zovocard-direct.md` §6.18.3-§6.18.8a), [I] inferred.
 
 ### 21.1 Card mode per direct source (`params.card_mode`)
 

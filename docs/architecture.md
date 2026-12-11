@@ -1235,3 +1235,39 @@ A pass has never been a promise and is not one now. The second line of defence t
 vendor's own enforcement of the `*_half` key plus the account-level preflight gate; the quote-map inference is gone
 from both sides. Rollback: revert the commit (no migration, no setting), or set the check method to `manual` in
 Regions to have staff decide while the sources disagree.
+
+### ADR-069: ZovoCard's customer self-service captcha (§6.21) is declined; a clean refusal fails over instead (owner 2026-12-11)
+
+**Context.** The 2026-12-11 vendor bundle adds §6.21: when Stripe demands an hCaptcha / 3DS on a GPT direct
+top-up, ZovoCard tries to solve it automatically and, after two failures, parks the order in
+`status=pending`, `stage=native_captcha` and expects **the end customer** to finish the challenge in their own
+browser — our server proxies `GET/POST /gpt-direct/orders/{id}/native-captcha/{params,complete}` and the page
+loads Stripe.js and calls `stripe.handleNextAction`. The window is 180 s from entering the wait, with at most two
+attempts. We already handle the **staff** side: the adapter carries `captcha_kind` / `captcha_state` /
+`captcha_expires_at` through the webhook allow-list, and `alert_direct_verify` raises a Telegram
+(`event_direct_verify`) plus a staff SSE `attention` event with the deadline. What §6.21 adds is handing the
+challenge to the **buyer**.
+
+Three facts decided it:
+
+1. The flow needs `js.stripe.com` in the buyer's browser, which **invariant 8** forbids (no runtime third-party
+   CDN: China reachability and supply chain). It would need a written security exception.
+2. The vendor states plainly that `clientSecret` does **not** expire with `expiresAt`: a challenge completed after
+   the deadline still charges the card while the order is already failed, and ZovoCard does not reimburse. The
+   money risk sits with us and depends on client-side code stopping in time.
+3. A buyer is rarely on the order page for the 180 s after paying, so most orders would time out anyway.
+
+**Decision (owner 2026-12-11: skip it).** Do not implement §6.21. A captcha that the vendor cannot solve ends as
+`failed_precharge` with the service fee released, which `failed_precharge_clean` already recognises, so the job
+fails over to the standby source (zzshu, ADR-054) with nothing charged — the path the owner also judged friendlier.
+What we do add is honesty about the wait on the side that had none: `map_progress` now returns a buyer-safe
+`note` (`verifying`) while the vendor's stage is a captcha, so the order page says *why* it sits for up to three
+minutes instead of showing a stalled "processing". The note is a key, never vendor text, and only appears on an
+active step.
+
+**Consequences.** No CDN exception, no charge-after-expiry exposure, and one fewer buyer-facing flow to get right.
+The cost is a slower unhappy path: the order waits out the vendor's 180 s before the failover starts, and orders
+for a plan with **no** standby offer go to staff instead of being rescued. That makes "every GPT plan we sell has a
+zzshu standby" an operational requirement, not a nice-to-have. Revisit if ZovoCard ever offers a server-side
+completion (no browser), or if the automatic solve rate drops far enough that the wait hurts conversion more than
+the exception would cost.

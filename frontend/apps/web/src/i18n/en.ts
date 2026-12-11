@@ -384,6 +384,10 @@ export default {
         failed: 'The plan could not be applied to your account.',
         attention: 'Our team is looking at this order. You do not need to do anything.',
       },
+      note: {
+        verifying:
+          'The card network asked for a security check on this payment. Our supplier is handling it, which can take up to three minutes. You do not need to do anything: if it does not go through, nothing is charged and we try a second supplier.',
+      },
     },
     resupplyHint: 'If support asked you for a fresh session (the first one expired or was refused), supply it here. It must be the same account.',
     resupply: 'Supply a fresh session',

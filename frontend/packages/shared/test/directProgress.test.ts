@@ -53,6 +53,13 @@ describe('directProgress helpers', () => {
     expect(stepLabelKey('p.step', 'zzz', ['paid'])).toBe('p.step.unknown')
   })
 
+  it('keeps a known note and drops anything else (ADR-069)', () => {
+    expect(normaliseProgress({ steps: [], note: 'verifying' })?.note).toBe('verifying')
+    expect(normaliseProgress({ steps: [], note: 'something-else' })?.note).toBeNull()
+    expect(normaliseProgress({ steps: [], note: 42 })?.note).toBeNull()
+    expect(normaliseProgress({ steps: [] })?.note).toBeNull()
+  })
+
   it('reads ISO and epoch step times', () => {
     expect(stepTime('2026-11-17T10:00:00Z')).toBe(Date.parse('2026-11-17T10:00:00Z'))
     expect(stepTime(1784397600)).toBe(1784397600000)

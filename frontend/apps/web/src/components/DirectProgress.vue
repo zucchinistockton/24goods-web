@@ -35,6 +35,11 @@ const message = computed(() => {
     const k = `direct.progress.reason.${pr.reason ?? ''}`
     return te(k) ? t(k) : t(`direct.progress.reason.${pr.outcome}`)
   }
+  // ADR-069: an active step the supplier is slow on says why, instead of looking stuck
+  if (pr.note) {
+    const k = `direct.progress.note.${pr.note}`
+    return te(k) ? t(k) : null
+  }
   return null
 })
 // the current step (or the outcome) as one text; announced politely only when it changes

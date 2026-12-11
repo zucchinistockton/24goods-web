@@ -105,6 +105,16 @@ class Progress:
     terminal: bool  # nothing more will change (completed / failed / refunded)
     outcome: str  # active | completed | failed | attention
     reason: str | None = None  # coarse buyer-safe reason key (failed / attention only)
+    note: str | None = None  # why an ACTIVE step is taking a while (one of NOTES)
+
+
+# Why an active step is slow, as a key the UI translates. ``verifying``: the card network asked
+# the supplier for a human check (ZovoCard §6.21 ``stage=native_captcha``), which it tries to
+# solve itself for up to ~3 minutes before the order fails without a charge and we fail over to
+# the standby source (ADR-069). Without this the buyer sees "processing" stall for no stated
+# reason, which is what support calls look like.
+NOTES = ("verifying",)
+_CAPTCHA_STAGE = ("native_captcha", "captcha")
 
 
 def vendor_rank(
@@ -244,7 +254,13 @@ def map_progress(
         return Progress("sent", STEP_PERCENT["sent"], False, "active")
     step = vendor_rank(status, stage, payment_state, funding_state)
     # a vendor "completed" is only a hint: the buyer sees completion once OUR job is fulfilled
-    return Progress(step, STEP_PERCENT[step], False, "active")
+    return Progress(step, STEP_PERCENT[step], False, "active", note=_note(stage))
+
+
+def _note(stage: Any) -> str | None:
+    """ADR-069: name the one slow wait we know about instead of showing a stalled step."""
+    g = _low(stage)
+    return "verifying" if any(k in g for k in _CAPTCHA_STAGE) else None
 
 
 def _percent_before(
@@ -493,6 +509,7 @@ def buyer_view(
         "outcome": p.outcome,
         "terminal": p.terminal,
         "reason": p.reason,
+        "note": p.note if p.outcome == "active" else None,
         "steps": steps,
         "completed_at": at.get("completed") if p.outcome == "completed" else None,
     }

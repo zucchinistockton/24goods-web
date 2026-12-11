@@ -135,7 +135,9 @@ def test_unknown_stage_text_is_never_trusted_as_completion():
 
 def test_buyer_view_is_coarse_and_marks_the_current_step():
     v = dp.buyer_view(_m(status="funding_pending"), at={"paid": "2026-11-17T10:00:00Z"})
-    assert set(v) == {"step", "percent", "outcome", "terminal", "reason", "steps", "completed_at"}
+    assert set(v) == {
+        "step", "percent", "outcome", "terminal", "reason", "note", "steps", "completed_at",
+    }  # fmt: skip
     states = {s["key"]: s["state"] for s in v["steps"]}
     assert states["paid"] == "done" and states["funding"] == "current"
     assert states["completed"] == "todo" and v["percent"] == 55
@@ -478,3 +480,34 @@ def test_a_held_job_failed_by_risk_control_shows_the_account_flagged_reason():
     assert dp.from_job(job).reason == "session"
     doc["events"].pop()
     assert dp.from_job(job).reason not in ("session", "account_flagged")
+
+
+def test_a_captcha_wait_is_named_so_the_buyer_is_not_left_guessing():
+    """ADR-069: ZovoCard solves a Stripe hCaptcha / 3DS itself (vendor §6.21) and the order sits in
+    ``pending`` / ``native_captcha`` for up to three minutes. Without a note the buyer sees
+    "processing" stall; the note says why, as a key, and only while the step is active."""
+    waiting = dp.map_progress(
+        job_state="accepted_pending", status="pending", stage="native_captcha", sent=True
+    )
+    assert waiting.step == "processing" and waiting.outcome == "active"
+    assert waiting.note == "verifying"
+    assert dp.buyer_view(waiting)["note"] == "verifying"
+
+    # the ordinary processing wait says nothing
+    plain = dp.map_progress(
+        job_state="accepted_pending", status="running", stage="dispatch", sent=True
+    )
+    assert plain.note is None and dp.buyer_view(plain)["note"] is None
+
+    # once it ends there is a reason, never a note
+    failed = dp.map_progress(
+        job_state="failed", status="failed_precharge", stage="native_captcha", sent=True
+    )
+    assert failed.outcome == "failed" and dp.buyer_view(failed)["note"] is None
+    assert failed.reason == "declined"
+
+    # the CDK redemption read goes through the same mapping (vendor §6.18.8c)
+    assert dp.redeem_progress("pending", "native_captcha")["note"] == "verifying"
+
+    # the note is one of the keys the UI knows, never vendor text
+    assert waiting.note in dp.NOTES

@@ -1067,6 +1067,8 @@ export interface DirectProgress {
   terminal: boolean
   /** coarse reason KEY (declined, cancelled, refunded, expired, not_completed, review, account) */
   reason: string | null
+  /** ADR-069: why an ACTIVE step is slow, as a key (`verifying`); null otherwise */
+  note?: string | null
   steps: DirectProgressStep[]
   completed_at: string | number | null
 }
