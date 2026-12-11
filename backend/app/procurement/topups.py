@@ -147,6 +147,15 @@ def sweep_on(settings: dict[str, object]) -> bool:
     return settings.get("auto_recharge") is True and settings.get("sweep_leftover") is True
 
 
+def hold_days(settings: dict[str, object]) -> int:
+    """ADR-066: how many days a zzshu dedicated card stays FROZEN after its order before the
+    engine deletes it (0 = delete as soon as the order is over)."""
+    try:
+        return max(0, min(90, int(settings.get("zzshu_card_hold_days", 7))))  # type: ignore[arg-type]
+    except (TypeError, ValueError):
+        return 7
+
+
 async def _record(
     db: AsyncSession,
     *,

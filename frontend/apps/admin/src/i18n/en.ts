@@ -1412,6 +1412,9 @@ export default {
     issuersHint: 'Who opens the dedicated card of a zzshu order, first one first (supplier codes, space-separated). The next issuer is used only when the one before it opened nothing. Available: {options}.',
     vmBins: 'vmcardio card ranges (BIN prefixes)',
     vmBinsHint: 'Space-separated, best first. Only these ranges are used at vmcardio; the product is looked up by BIN.',
+    holdDays: 'Keep a used card frozen (days)',
+    holdDaysHint:
+      "After an order the card is refunded and FROZEN, so it refuses any later charge while a late refund from the vendor can still land on it; it is deleted when the hold is over. 0 deletes it as soon as the order ends. 0 to 90 days.",
     vmReserve: 'vmcardio slots to keep',
     vmReserveHint: 'A vmcardio product with this many open-card slots left or fewer is skipped, so the slots stay for other uses. 0 to 100.',
     daily: 'Daily cap',
@@ -1440,6 +1443,7 @@ export default {
       issuers: 'One to four distinct configured suppliers, e.g. zovocard vmcardio',
       vmBins: 'Up to 20 prefixes of 6–9 digits',
       vmReserve: 'A whole number from 0 to 100',
+      holdDays: 'A whole number of days from 0 to 90',
       bad_funding_settings: 'One of the values is not valid (an issuer must be a configured supplier)',
       bins: 'Up to 20 prefixes of 6–9 digits',
       code: 'Enter the 6-digit code',

@@ -35,6 +35,7 @@ const form = reactive({
   issuers: '',
   vmBins: '',
   vmReserve: '',
+  holdDays: '',
 })
 const dlg = reactive({ open: false, code: '', error: '', saving: false })
 const errors = reactive<Record<string, string>>({})
@@ -57,6 +58,7 @@ function fill(v: FundingView) {
     issuers: (v.settings.zzshu_card_issuers ?? ['zovocard']).join(' '),
     vmBins: (v.settings.vmcardio_bin_priority ?? []).join(' '),
     vmReserve: String(v.settings.vmcardio_reserve_slots ?? 1),
+    holdDays: String(v.settings.zzshu_card_hold_days ?? 7),
   })
 }
 async function load() {
@@ -98,6 +100,7 @@ function validate(): boolean {
     errors.issuers = t('funding.err.issuers')
   if (vmBins.value.length > 20 || vmBins.value.some((b) => !BIN_RE.test(b))) errors.vmBins = t('funding.err.vmBins')
   if (!/^\d{1,3}$/.test(form.vmReserve.trim()) || Number(form.vmReserve) > 100) errors.vmReserve = t('funding.err.vmReserve')
+  if (!/^\d{1,2}$/.test(form.holdDays.trim()) || Number(form.holdDays) > 90) errors.holdDays = t('funding.err.holdDays')
   return !Object.keys(errors).length
 }
 const changed = computed(() => {
@@ -117,7 +120,8 @@ const changed = computed(() => {
     s.bin_priority.join(' ') !== bins.value.join(' ') ||
     (s.zzshu_card_issuers ?? []).join(' ') !== issuers.value.join(' ') ||
     (s.vmcardio_bin_priority ?? []).join(' ') !== vmBins.value.join(' ') ||
-    Number(s.vmcardio_reserve_slots ?? 1) !== Number(form.vmReserve)
+    Number(s.vmcardio_reserve_slots ?? 1) !== Number(form.vmReserve) ||
+    Number(s.zzshu_card_hold_days ?? 7) !== Number(form.holdDays)
   )
 })
 function askCode() {
@@ -146,6 +150,7 @@ async function save() {
         zzshu_card_issuers: issuers.value,
         vmcardio_bin_priority: vmBins.value,
         vmcardio_reserve_slots: Number(form.vmReserve),
+        zzshu_card_hold_days: Number(form.holdDays),
         totp_code: code,
       }),
     )
@@ -210,6 +215,10 @@ const when = (iso: string | null) => (iso ? iso.replace('T', ' ').slice(0, 16) +
         <el-form-item :label="t('funding.zzshuPoints')" :error="errors.zzshu_points_alert">
           <el-input v-model="form.zzshu_points_alert" inputmode="numeric" class="alert-input" />
           <div class="muted small">{{ t('funding.zzshuPointsHint') }}</div>
+        </el-form-item>
+        <el-form-item :label="t('funding.holdDays')" :error="errors.holdDays">
+          <el-input v-model="form.holdDays" inputmode="numeric" class="alert-input" />
+          <div class="muted small">{{ t('funding.holdDaysHint') }}</div>
         </el-form-item>
         <div class="row">
           <el-form-item :label="t('funding.daily')" :error="errors.daily_cap_usd">

@@ -304,6 +304,7 @@ class MockZovo:
     card_recharges: int = 0  # how many recharges really ran
     recharge_pending_next: int = 0  # the next N recharges answer the "pending" 400 (documented)
     delete_pending_next: int = 0  # the next N deletes answer 202 and settle after two reads
+    refuse_freeze: bool = False  # ADR-066: ``/cards/freeze`` refuses (the caller deletes instead)
     card_cvv: str | None = None  # tests: a CVV / expiry that cannot collide with ordinary numbers
     card_expire: str | None = None
     short_open: float = 0.0  # the card opens holding this much LESS than init_amount
@@ -916,6 +917,18 @@ def create_mock_zovocard(state: MockZovo | None = None) -> Starlette:
             mock.card_refunds.append((cid, float(amount)))
             _log(card, "card_refund", float(amount))
             return JSONResponse(_env(0, {"card_id": cid, "amount": amount}))
+        if path == "/cards/freeze":  # ADR-066: freeze / unfreeze a card (never deletes it)
+            cid, freeze = body.get("card_id"), body.get("freeze")
+            card = mock.cards.get(cid) if isinstance(cid, int) else None
+            if card is None or not isinstance(freeze, bool):
+                return JSONResponse({"code": 400, "msg": "bad freeze"}, status_code=400)
+            if mock.refuse_freeze:
+                return JSONResponse(
+                    {"code": 400, "error_code": "FREEZE_DISABLED", "msg": "no freeze"}, 400
+                )
+            if card["status"] in ("ACTIVE", "FROZEN"):
+                card["status"] = "FROZEN" if freeze else "ACTIVE"
+            return JSONResponse(_env(0, {"card_id": cid, "status": card["status"]}))
         if path == "/cards/recharge":
             return _recharge_card(body)
         m_del = re.fullmatch(r"/cards/([0-9]{1,12})", path)

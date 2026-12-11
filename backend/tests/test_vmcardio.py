@@ -84,6 +84,38 @@ async def test_open_read_and_sweep_a_card_and_log_no_card_data(caplog):
     await sup.aclose()
 
 
+async def test_a_held_card_is_refunded_and_frozen_then_deleted(caplog):
+    """ADR-066: ``hold`` refunds and FREEZES (the vendor calls it ``CANCELLED``); the card keeps
+    the vendor's minimum until the delete, which brings it back."""
+    caplog.set_level(logging.DEBUG)
+    state = MockVmcardio()
+    sup = _supplier(state)
+    card = await sup.open_dedicated_card(Decimal("30"), POL, KEY)
+    (c,) = state.cards.values()
+    kept = await sup.finish_dedicated_card(card.id, hold=True)
+    assert kept == Decimal("29.90") and getattr(kept, "frozen", False) is True
+    assert c["status"] == "CANCELLED" and state.balance == Decimal("499.90")
+    assert float(c["available_amount"]) == 0.10
+    # the hold is over: the rest comes back and the card goes
+    leftover = await sup.finish_dedicated_card(card.id, hold=False)
+    assert leftover == Decimal("0.10") and getattr(leftover, "frozen", False) is False
+    assert c["status"] == "DELETED" and state.balance == 500
+    await sup.aclose()
+
+
+async def test_a_refused_freeze_deletes_the_card_instead():
+    state = MockVmcardio()
+    state.refuse_freeze = True
+    sup = _supplier(state)
+    card = await sup.open_dedicated_card(Decimal("30"), POL, KEY)
+    (c,) = state.cards.values()
+    leftover = await sup.finish_dedicated_card(card.id, hold=True)
+    # the refund ran, then the freeze was refused: the delete brings the rest back
+    assert leftover == 30 and getattr(leftover, "frozen", False) is False
+    assert c["status"] == "DELETED" and state.balance == 500
+    await sup.aclose()
+
+
 async def test_the_token_is_cached_and_refreshed_after_a_bad_token_answer():
     state = MockVmcardio()
     sup = _supplier(state)
@@ -284,7 +316,8 @@ class _Stub:
         self.reads = [*getattr(self, "reads", []), card_id]
         return None
 
-    async def finish_dedicated_card(self, card_id):
+    async def finish_dedicated_card(self, card_id, *, hold=False):
+        self.held = hold  # ADR-066: the issuer is asked to freeze, not delete
         return Decimal(7)
 
     async def open_dedicated_card(self, need, pol, key, state=None):
@@ -512,7 +545,12 @@ async def test_admin_edits_the_issuer_settings_with_2fa_and_only_configured_supp
 # ------------------------------------------------------------------ engine: issuer order
 async def _setup(env, dup, vendor, vm, *, zz=None, issuers=None):  # noqa: F811
     """ZovoCard (wallet only) + vmcardio as the two issuers of one zzshu source."""
-    await _funding(env, auto_recharge=True, **({"zzshu_card_issuers": issuers} if issuers else {}))
+    await _funding(
+        env,
+        auto_recharge=True,
+        zzshu_card_hold_days=0,  # ADR-066: the hold has its own tests (test_zzshu)
+        **({"zzshu_card_issuers": issuers} if issuers else {}),
+    )
     # the ZovoCard source stays enabled (the checkout pre-check needs one) but behind zzshu
     zsid, _o = await _zovo(dup, vendor, GPT, priority=10)
     zz = zz or MockZzshu()

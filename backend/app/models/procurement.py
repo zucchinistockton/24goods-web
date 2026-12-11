@@ -126,6 +126,9 @@ class ProcurementJob(Base):
     # known to have opened nothing
     card_open_seq: Mapped[int] = mapped_column(Integer, default=0, server_default="0")
     card_open_issuer: Mapped[str | None] = mapped_column(String(32))
+    # 0047 (ADR-066): a dedicated card that was frozen instead of deleted may be deleted from this
+    # moment on (NULL = nothing to look after: deleted, or no dedicated card)
+    card_hold_until: Mapped[datetime | None]
     # 0038 (ADR-048): the top-up (USD) planned for the picked card before the order
     fund_amount: Mapped[Decimal | None] = mapped_column(AMOUNT)
     fund_key: Mapped[str | None] = mapped_column(String(80))

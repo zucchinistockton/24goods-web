@@ -51,6 +51,9 @@ class ProcurementSettings:
     # idempotency-key retention (unverified)
     cred_max_age_s: float = 18000.0
     cred_sweep_interval_s: float = 30.0  # how often the sweeper looks for credentials to delete
+    # ADR-066: how often the engine looks for frozen dedicated cards whose hold is over (and
+    # deletes them). The hold is a funding setting in DAYS, so minutes of drift are fine.
+    card_hold_sweep_interval_s: float = 300.0
     # an upstream_direct order still pending at the supplier after this long goes to needs_manual
     # (``pending_too_long``): a subscription takes minutes, an order that never moves needs staff
     direct_pending_max_s: float = 7200.0

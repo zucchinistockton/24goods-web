@@ -28,6 +28,7 @@ from app.suppliers.base import (
     HalfCheck,
     JobSpec,
     LedgerRow,
+    Leftover,
     Money,
     OfferSpec,
     Outcome,
@@ -1227,11 +1228,16 @@ class ZovoCardSupplier:
         last4 = detail.pan[-4:] if detail.pan[-4:].isdigit() else None
         return DedicatedRead(detail.status, detail.available, last4, secret)
 
-    async def finish_dedicated_card(self, card_id: str) -> Decimal | None:
+    async def finish_dedicated_card(self, card_id: str, *, hold: bool = False) -> Decimal | None:
         """The order is over (or never reached the vendor): move what is left back to the wallet
         (``POST /cards/refund``, the vendor keeps its minimum) and delete the card (which returns
         the rest). Returns the leftover that went back (USD) or ``None`` when nothing could be
-        confirmed (the card stays; the caller audits it for staff)."""
+        confirmed (the card stays; the caller audits it for staff).
+
+        ``hold`` (ADR-066, owner 2026-12-11): after the refund the card is FROZEN
+        (``POST /cards/freeze``) instead of deleted: it refuses any later charge, a late refund
+        can still land on it, and the engine deletes it after the hold (``hold=False``; a delete
+        returns the whole balance). A refused freeze falls back to the delete."""
         try:
             resp = await self.client.get(f"/cards/{card_id}")
         except SupplierError:
@@ -1250,6 +1256,7 @@ class ZovoCardSupplier:
         amt = (
             detail.available - (keep if keep is not None and keep >= 0 else Decimal(1))
         ).quantize(fd.CENT, rounding=ROUND_FLOOR)
+        moved = Decimal(0)
         if detail.status == "ACTIVE" and amt >= fd.SWEEP_MIN:
             try:
                 await self.client.request(
@@ -1258,8 +1265,30 @@ class ZovoCardSupplier:
                     json_body={"card_id": int(card_id), "amount": wire_amount(amt)},
                     idempotency_key=f"zzrefund:{card_id}:{int(amt * 100)}"[:80],
                 )
+                moved = amt
             except SupplierError as exc:
                 log.warning("dedicated card refund refused reason=%s", exc.reason)
+        if hold and detail.status in ("ACTIVE", "FROZEN"):
+            frozen = detail.status == "FROZEN"
+            if not frozen:
+                try:
+                    await self.client.request(
+                        "POST",
+                        "/cards/freeze",
+                        json_body={"card_id": int(card_id), "freeze": True},
+                        idempotency_key=f"zzfreeze:{card_id}",
+                    )
+                    frozen = True
+                except SupplierError as exc:
+                    log.warning("dedicated card freeze refused reason=%s", exc.reason)
+            if frozen:  # kept in ``_dedicated``: never a funding card (and not ACTIVE anyway)
+                self._fund_cards_hit = self._wallet_hit = None
+                # what MOVED now; the vendor's minimum stays on the frozen card and comes back
+                # with the delete, which reports it in its turn
+                kept = Leftover(moved)
+                kept.refunded = moved > 0
+                kept.frozen = True
+                return kept
         try:
             await self.client.request(
                 "DELETE", f"/cards/{card_id}", idempotency_key=f"zzdel:{card_id}"

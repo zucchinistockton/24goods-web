@@ -55,6 +55,7 @@ class MockVmcardio:
     )
     create: str = "ok"
     refuse_delete: bool = False
+    refuse_freeze: bool = False  # ADR-066: ``freezeCard`` refuses (the caller deletes instead)
     refund: str = "ok"  # ok | refuse
     token_ttl: int = 7200
     expire_tokens_once: bool = False
@@ -123,6 +124,8 @@ def create_mock_vmcardio(state: MockVmcardio | None = None) -> Starlette:
             return card_list(body)
         if path == "/v2/refundCard":
             return refund(body)
+        if path == "/v2/freezeCard":
+            return _freeze(body)
         if path == "/v2/deleteCard":
             return delete(body)
         return err(404, "not found", 404)
@@ -226,6 +229,19 @@ def create_mock_vmcardio(state: MockVmcardio | None = None) -> Starlette:
             return err(500102, "Below Minimum Balance")
         c["available_amount"] = float(Decimal(str(c["available_amount"])) - amount)
         mock.balance += amount
+        return JSONResponse(_env(0, {"data": "true"}))
+
+    def _freeze(body: dict[str, Any]) -> JSONResponse:
+        """ADR-066: ``status`` ``CANCELLED`` = frozen, ``ACTIVE`` = unfrozen. Never deletes."""
+        if mock.refuse_freeze:
+            return err(500105, "Freeze Failed")
+        want = body.get("status")
+        c = mock.cards.get(str(body.get("vm_card_id")))
+        if c is None or c["status"] not in ("ACTIVE", "CANCELLED"):
+            return err(400404, "Card Not Found")
+        if want not in ("ACTIVE", "CANCELLED"):
+            return err(400400, "Invalid Status")
+        c["status"] = want
         return JSONResponse(_env(0, {"data": "true"}))
 
     def delete(body: dict[str, Any]) -> JSONResponse:

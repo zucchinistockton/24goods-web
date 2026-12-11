@@ -12,6 +12,7 @@ from __future__ import annotations
 import json
 import logging
 import re
+from datetime import datetime, timedelta, timezone
 from decimal import Decimal
 
 import httpx
@@ -20,6 +21,7 @@ import pytest
 from app.core import funding as fs
 from app.devtools.mock_zovocard import MockZovo
 from app.devtools.mock_zzshu import OK_KEY, MockZzshu, create_mock_zzshu
+from app.procurement.engine import direct_order_state, sweep_held_cards
 from app.suppliers.base import OfferSpec
 from app.suppliers.zzshu import ZzshuClient, ZzshuConfig, ZzshuSupplier, zzshu_spec
 from tests.test_procurement_card_modes import _audit, _funding
@@ -49,7 +51,7 @@ def _vendor() -> MockZovo:
 async def _both(env, dup, vendor, zz, *, zz_priority=20, zovo_priority=10, zovo=True):  # noqa: F811
     """ZovoCard (fixed funding card 4242, GPT plus) and zzshu (plus / PH) as two sources of the
     one product; the funding switches on, as production has them."""
-    await _funding(env, auto_recharge=True)
+    await _funding(env, auto_recharge=True, zzshu_card_hold_days=0)  # ADR-066 tested on its own
     zsid = None
     if zovo:
         zsid, _o = await _zovo(dup, vendor, GPT, priority=zovo_priority)
@@ -334,6 +336,83 @@ async def test_a_definite_refusal_sweeps_the_card_and_goes_to_staff(env, dup):  
     assert zz.creates == 1 and vendor.direct_executions == 0 and not job.upstream_ref
     assert vendor.cards[vendor.next_card]["status"] == "DELETED"
     assert not await _audit(env, "procurement.zzshu_card_unswept")
+
+
+# ------------------------------------------------------------------ the hold (ADR-066)
+async def test_a_finished_order_freezes_the_card_and_the_sweeper_deletes_it(env, dup):  # noqa: F811
+    """ADR-066 (owner 2026-12-11): the card of a finished order is refunded and FROZEN, not
+    deleted: it refuses any later charge while a late refund from the vendor still lands on it.
+    The engine deletes it when the hold is over."""
+    vendor, zz = _vendor(), MockZzshu()
+    await _both(env, dup, vendor, zz, zz_priority=5)
+    await _funding(env, auto_recharge=True)  # the default hold: 7 days
+    buyer, order = await _order(dup)
+    await _wait(env, dup, order, buyer)
+    job = await _job(dup, order)
+    card = vendor.next_card
+    assert job.state == "fulfilled" and vendor.card_opens == 1
+    assert vendor.cards[card]["status"] == "FROZEN"
+    assert vendor.card_refunds == [(card, 29.0)]  # the vendor's minimum stays on the card
+    assert job.card_hold_until is not None
+    assert job.card_hold_until > datetime.now(timezone.utc) + timedelta(days=6)
+    codes = [e.get("code") for e in job.progress["events"]]
+    assert "card_frozen" in codes and "card_swept" not in codes
+    assert not await _audit(env, "procurement.zzshu_card_unswept")  # frozen is not left behind
+    _opened, frozen = await _card_rows(env)
+    assert frozen["frozen"] is True and frozen["hold_until"]
+    assert Decimal(frozen["leftover"]) == 29  # what MOVED; the rest comes back with the delete
+    # the hold is over
+    await _sql(env, "UPDATE procurement_jobs SET card_hold_until = now() - interval '1 day'")
+    assert await sweep_held_cards(dup.ctx, force=True) == 1
+    assert vendor.cards[card]["status"] == "DELETED"
+    job = await _job(dup, order)
+    assert job.card_hold_until is None
+    assert any(e.get("code") == "card_swept" for e in job.progress["events"])
+    rows = [
+        r[0]
+        for r in await _rows(
+            env, "SELECT detail FROM audit_log WHERE action = 'procurement.zzshu_card' ORDER BY id"
+        )
+    ]
+    assert len(rows) == 3  # opened, frozen, deleted
+    assert rows[-1]["swept"] is True and rows[-1]["frozen"] is False
+    assert Decimal(rows[-1]["leftover"]) == 1  # the vendor's minimum, back with the delete
+    assert await sweep_held_cards(dup.ctx, force=True) == 0  # nothing held any more
+
+
+async def test_a_hold_the_issuer_refuses_falls_back_to_the_delete(env, dup):  # noqa: F811
+    """A vendor that cannot freeze must not keep a live card: the ADR-054 delete still runs."""
+    vendor, zz = _vendor(), MockZzshu()
+    vendor.refuse_freeze = True
+    await _both(env, dup, vendor, zz, zz_priority=5)
+    await _funding(env, auto_recharge=True)
+    buyer, order = await _order(dup)
+    await _wait(env, dup, order, buyer)
+    job = await _job(dup, order)
+    assert vendor.cards[vendor.next_card]["status"] == "DELETED"
+    assert job.card_hold_until is None
+    assert any(e.get("code") == "card_swept" for e in job.progress["events"])
+
+
+async def test_the_console_order_read_never_finishes_the_card(env, dup):  # noqa: F811
+    """ADR-066: ``direct_order_state`` is staff READING the vendor order. The card is the engine's
+    to finish, and the job records it; a console read used to sweep it behind the engine's back."""
+    vendor, zz = _vendor(), MockZzshu(polls_before_final=50)
+    await _both(env, dup, vendor, zz, zz_priority=5)
+    await _funding(env, auto_recharge=True)
+    _b, order = await _order(dup)
+    await _settle(dup, 3)
+    job = await _job(dup, order)
+    assert job.state == "accepted_pending" and job.upstream_ref
+    card = vendor.next_card
+    zz.polls_before_final = 0  # the vendor is done; the engine has not read it yet
+    state = await direct_order_state(dup.ctx, job.tenant_id, job.id)
+    assert state["state"] == "completed"
+    assert vendor.cards[card]["status"] == "ACTIVE"  # untouched: not refunded, frozen or deleted
+    assert vendor.card_refunds == [] and (await _job(dup, order)).card_hold_until is None
+    await _settle(dup, 3)  # the engine's own read finishes it
+    assert vendor.cards[card]["status"] == "FROZEN"
+    assert (await _job(dup, order)).card_hold_until is not None
 
 
 async def test_queue_full_retries_with_the_same_card(env, dup):  # noqa: F811

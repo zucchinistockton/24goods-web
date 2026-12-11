@@ -188,6 +188,9 @@ class Result:
     precharge_clean: bool = False
     card_returned: bool = True  # card_leftover went back by a refund (False: deleted with it)
     card_swept: bool = False  # the card was refunded and deleted: nothing is left to look after
+    # ADR-066: the card was refunded and FROZEN instead of deleted; the engine deletes it after
+    # the funding setting ``zzshu_card_hold_days`` (a late refund to it then goes back too)
+    card_frozen: bool = False
     # direct submit: the vendor refused BEFORE an order existed AND the lookup by client request id
     # verified that none exists (the only case in which a new attempt key is allowed)
     no_order_verified: bool = False
@@ -271,6 +274,7 @@ class Leftover(Decimal):
     (the vendor returns it to the account) and the audit must not say "returned"."""
 
     refunded: bool = True
+    frozen: bool = False  # ADR-066: the card was frozen (kept, refuses charges), not deleted
 
 
 @dataclass
@@ -357,6 +361,13 @@ class JobSpec:
     cancel_renewal: bool = False
     # zzshu: the persisted open state of the dedicated card (ADR-055)
     card_open: CardOpenState | None = None
+    # ADR-066: a console read of the supplier order (``direct_order_state``): report only, never
+    # finish (refund / freeze / delete) the dedicated card, which the engine records on the job
+    read_only: bool = False
+    # ADR-066 (zzshu query): the funding setting ``zzshu_card_hold_days``. > 0 = refund and FREEZE
+    # the dedicated card (the engine deletes it when the hold is over); 0 = delete it at once.
+    # ``None`` (no setting read for this step) holds: the owner's default is never to delete early.
+    card_hold_days: int | None = None
 
     def __post_init__(self) -> None:
         if not IDEMPOTENCY_KEY_RE.fullmatch(self.idempotency_key):

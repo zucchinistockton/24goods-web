@@ -11,7 +11,8 @@ wallet level below which staff get a Telegram alert. 2026-11-25: ``upgrade_pay_d
 ADR-055 (owner 2026-11-25): ``zzshu_card_issuers`` (ordered supplier codes that may open the
 dedicated card of a zzshu order; ZovoCard first, vmcardio only when ZovoCard opened nothing),
 ``vmcardio_bin_priority`` and ``vmcardio_reserve_slots`` (skip a vmcardio product whose open slots
-are at or below this).
+are at or below this). ADR-066 (owner 2026-12-11): ``zzshu_card_hold_days`` (a finished dedicated
+card is frozen and deleted this many days later; 0 = at once).
 """
 
 from __future__ import annotations
@@ -30,6 +31,8 @@ MAX_ISSUERS = 4
 _CODE_RE = re.compile(r"^[a-z][a-z0-9_]{1,31}$")
 DEFAULT_VM_BINS = ("537872", "537882", "532604", "555659")
 VM_RESERVE = (1, 0, 100)  # default, minimum, maximum
+# ADR-066 (owner 2026-12-11): a finished zzshu dedicated card is frozen, deleted after N days
+HOLD_DAYS = (7, 0, 90)  # default, minimum, maximum (0 = delete at once)
 _BIN_RE = re.compile(r"^\d{6,9}$")
 # (default, minimum, maximum) in USD
 LIMITS: dict[str, tuple[Decimal, Decimal, Decimal]] = {
@@ -67,6 +70,7 @@ def defaults() -> dict[str, Any]:
         "zzshu_card_issuers": list(DEFAULT_ISSUERS),
         "vmcardio_bin_priority": list(DEFAULT_VM_BINS),
         "vmcardio_reserve_slots": VM_RESERVE[0],
+        "zzshu_card_hold_days": HOLD_DAYS[0],
     }
 
 
@@ -126,6 +130,18 @@ def _reserve_slots(v: Any) -> int:
     return n
 
 
+def _hold_days(v: Any) -> int:
+    if isinstance(v, bool) or not isinstance(v, int | str):
+        raise ValueError("zzshu_card_hold_days")
+    try:
+        n = int(str(v))
+    except ValueError:
+        raise ValueError("zzshu_card_hold_days") from None
+    if not HOLD_DAYS[1] <= n <= HOLD_DAYS[2]:
+        raise ValueError("zzshu_card_hold_days")
+    return n
+
+
 def _bins(v: Any, key: str = "bin_priority") -> list[str]:
     if not isinstance(v, list) or len(v) > MAX_BINS:
         raise ValueError(key)
@@ -159,6 +175,8 @@ def validate(patch: Mapping[str, Any], current: Mapping[str, Any] | None = None)
             out[key] = _issuers(v)
         elif key == "vmcardio_reserve_slots":
             out[key] = _reserve_slots(v)
+        elif key == "zzshu_card_hold_days":
+            out[key] = _hold_days(v)
         else:
             raise ValueError(key)
     return out
@@ -190,6 +208,7 @@ def normalize(raw: Mapping[str, Any] | None) -> dict[str, Any]:
     for key, fn in (
         ("zzshu_card_issuers", _issuers),
         ("vmcardio_reserve_slots", _reserve_slots),
+        ("zzshu_card_hold_days", _hold_days),
         ("vmcardio_bin_priority", lambda v: _bins(v, "vmcardio_bin_priority")),
     ):
         try:

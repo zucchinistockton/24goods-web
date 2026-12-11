@@ -641,6 +641,8 @@ export interface FundingSettings {
   vmcardio_bin_priority?: string[]
   /** ADR-055: skip a vmcardio product with this many open-card slots left or fewer */
   vmcardio_reserve_slots?: number
+  /** ADR-066: days a finished dedicated card stays frozen before it is deleted (0-90) */
+  zzshu_card_hold_days?: number
 }
 export interface FundingTopup {
   id: string

@@ -124,6 +124,6 @@ class CardIssuers:
         sup = self._of(card_id)
         return await sup.read_dedicated_card(card_id) if sup is not None else None
 
-    async def finish_dedicated_card(self, card_id: str) -> Decimal | None:
+    async def finish_dedicated_card(self, card_id: str, *, hold: bool = False) -> Decimal | None:
         sup = self._of(card_id)
-        return await sup.finish_dedicated_card(card_id) if sup is not None else None
+        return await sup.finish_dedicated_card(card_id, hold=hold) if sup is not None else None
