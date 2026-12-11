@@ -7,7 +7,7 @@ import { onMounted, ref } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { formatDateTime } from '@24goods/shared'
 import { client } from '../api'
-import { createRegionsApi, type HalfMethod, type ManualCheck, type VendorRegion } from '../api-procurement'
+import { createRegionsApi, type HalfDiagnosis, type HalfMethod, type ManualCheck, type VendorRegion } from '../api-procurement'
 import { confirmBox, toastError, toastOk } from '../ui'
 
 const api = createRegionsApi(client)
@@ -58,6 +58,31 @@ async function save() {
     saving.value = false
   }
 }
+// ---------------------------------------------------------------- diagnostic (ADR-068)
+// One pasted session, every source asked once. The session is sealed to the procurement key by
+// the server and never stored; it is kept in this component only until the answer comes back.
+const diagSession = ref('')
+const diagRunning = ref(false)
+const diag = ref<HalfDiagnosis | null>(null)
+type HalfProviderQuote = HalfDiagnosis['providers'][number]['quote']
+const money = (q: HalfProviderQuote) =>
+  q ? `${(q.amount_minor / 10 ** q.exponent).toFixed(Math.min(q.exponent, 4))} ${q.currency}` : '—'
+const tone = (st: string) => (st === 'passed' ? 'success' : st === 'ineligible' ? 'danger' : 'warning')
+
+async function runDiagnosis() {
+  if (!diagSession.value.trim()) return
+  diagRunning.value = true
+  diag.value = null
+  try {
+    diag.value = await api.diagnose({ session: diagSession.value.trim() })
+    diagSession.value = '' // one session, one query (the vendors' risk controls watch repeats)
+  } catch (e) {
+    toastError(e)
+  } finally {
+    diagRunning.value = false
+  }
+}
+
 async function decide(c: ManualCheck, approve: boolean) {
   if (!approve && !(await confirmBox(t('regions.refuseConfirm')))) return
   try {
@@ -89,6 +114,47 @@ async function decide(c: ManualCheck, approve: boolean) {
       </el-form-item>
       <el-button type="primary" native-type="submit" :loading="saving">{{ t('regions.save') }}</el-button>
     </el-form>
+
+    <h2 class="h gap">{{ t('regions.diag.title') }}</h2>
+    <p class="muted small">{{ t('regions.diag.hint') }}</p>
+    <el-form label-position="top" @submit.prevent="runDiagnosis">
+      <el-form-item :label="t('regions.diag.session')">
+        <el-input v-model="diagSession" type="textarea" :rows="3" :placeholder="t('regions.diag.sessionPh')" spellcheck="false" />
+      </el-form-item>
+      <el-button type="primary" native-type="submit" :loading="diagRunning" :disabled="!diagSession.trim()">{{ t('regions.diag.run') }}</el-button>
+      <span class="muted small once">{{ t('regions.diag.once') }}</span>
+    </el-form>
+    <div v-if="diag" class="gap">
+      <el-alert v-if="diag.error" type="warning" :closable="false" show-icon :title="t('regions.diag.failed', { code: diag.error })" />
+      <el-descriptions v-else :column="2" border size="small">
+        <el-descriptions-item :label="t('regions.diag.account')"><span class="mono">{{ diag.session.account ?? '—' }}</span></el-descriptions-item>
+        <el-descriptions-item :label="t('regions.diag.plan')"><span class="mono">{{ diag.plan }}{{ diag.country ? ` · ${diag.country}` : '' }}</span></el-descriptions-item>
+        <el-descriptions-item :label="t('regions.diag.currentPlan')"><span class="mono">{{ diag.session.plan_type ?? '—' }}</span></el-descriptions-item>
+        <el-descriptions-item :label="t('regions.diag.expires')">
+          <span class="mono">{{ when(diag.session.access_expires_at ?? null) }}</span>
+          <el-tag v-if="diag.session.expired" size="small" type="warning" class="overdue">{{ t('regions.diag.expired') }}</el-tag>
+        </el-descriptions-item>
+        <el-descriptions-item :label="t('regions.diag.verdict')" :span="2">
+          <el-tag v-if="diag.verdict" size="small" :type="tone(diag.verdict.status)">{{ t(`regions.diag.st.${diag.verdict.status}`, diag.verdict.status) }}</el-tag>
+          <span v-if="diag.verdict?.reason" class="muted small"> · <span class="mono">{{ diag.verdict.reason }}</span></span>
+        </el-descriptions-item>
+      </el-descriptions>
+      <el-table v-if="diag.providers.length" :data="diag.providers" row-key="supplier" class="gap" size="small">
+        <el-table-column :label="t('regions.diag.source')" width="130"><template #default="{ row }"><span class="mono">{{ row.supplier }}</span></template></el-table-column>
+        <el-table-column :label="t('regions.status')" width="150">
+          <template #default="{ row }"><el-tag size="small" :type="tone(row.status)">{{ t(`regions.diag.st.${row.status}`, row.status) }}</el-tag></template>
+        </el-table-column>
+        <el-table-column :label="t('regions.diag.reason')" min-width="170"><template #default="{ row }"><span class="mono small">{{ row.reason || '—' }}</span></template></el-table-column>
+        <el-table-column :label="t('regions.diag.quote')" min-width="130"><template #default="{ row }"><span class="mono">{{ money(row.quote) }}</span></template></el-table-column>
+        <el-table-column :label="t('regions.diag.promos')" min-width="180">
+          <template #default="{ row }">
+            <span class="mono small">{{ [...(row.promotions ?? []), ...(row.campaigns ?? [])].join(', ') || '—' }}</span>
+            <span v-if="row.current_plan" class="muted small"> · {{ row.current_plan }}</span>
+          </template>
+        </el-table-column>
+      </el-table>
+      <p class="muted small gap">{{ t('regions.diag.note') }}</p>
+    </div>
 
     <h2 class="h gap">{{ t('regions.checks') }}</h2>
     <p class="muted small">{{ t('regions.checksHint') }}</p>
@@ -130,5 +196,8 @@ async function decide(c: ManualCheck, approve: boolean) {
 }
 .method-hint {
   margin: 8px 0 0;
+}
+.once {
+  margin-left: 10px;
 }
 </style>

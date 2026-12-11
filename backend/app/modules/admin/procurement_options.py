@@ -393,6 +393,174 @@ async def list_half_checks(
     }
 
 
+# --------------------------------------------------------------------------- diagnostic (ADR-068)
+class DiagnoseIn(BaseModel):
+    """One pasted account session, asked of every eligibility source (staff tool, ADR-068)."""
+
+    model_config = ConfigDict(extra="forbid")
+    session: str = Field(min_length=8, max_length=140_000)
+    product_id: uuid.UUID | None = None  # default: the first half-price source of the tenant
+    variant_id: uuid.UUID | None = None
+
+
+async def _diag_target(
+    db: AsyncSession, tid: uuid.UUID, body: DiagnoseIn
+) -> tuple[uuid.UUID, uuid.UUID | None, Any]:
+    """The half-price target to diagnose: the one the admin named, else the first half-price source
+    of the tenant (there is normally one plan per region)."""
+    from app.modules.orders.halfcheck import _half_target, requirement
+
+    if body.product_id is not None:
+        target = await requirement(db, tid, body.product_id, body.variant_id)
+        if target is None:
+            raise Validation("This item has no half-price source", code="half_check_not_required")
+        return body.product_id, body.variant_id, target
+    rows = (
+        await db.execute(
+            select(
+                SupplierOffer.product_id,
+                SupplierOffer.variant_id,
+                SupplierOffer.kind,
+                SupplierOffer.params,
+            )
+            .join(SupplierAccount, SupplierAccount.id == SupplierOffer.supplier_id)
+            .where(
+                SupplierOffer.tenant_id == tid,
+                SupplierOffer.enabled.is_(True),
+                SupplierOffer.kind.in_(("cdk", "direct")),
+                SupplierAccount.enabled.is_(True),
+            )
+            .order_by(SupplierOffer.priority, SupplierOffer.created_at)
+        )
+    ).all()
+    for row in rows:
+        found = _half_target([row])
+        if found is not None:
+            return row.product_id, row.variant_id, found
+    raise NotFound("No half-price source is enabled")
+
+
+@router.post("/half-checks/diagnose")
+async def diagnose_half_check(
+    body: DiagnoseIn,
+    request: Request,
+    admin: User = Depends(platform_admin),
+    db: AsyncSession = Depends(get_db),
+    res: Resources = Depends(get_res),
+) -> dict:
+    """ADR-068: ask EVERY eligibility source about one pasted session and report all answers.
+
+    Why it exists: a buyer's check reports one coarse status, so a disagreement between the sources
+    (ZovoCard does not price the plan, zzshu's lookup says no, ChatGPT lists the 50 % campaign) is
+    invisible to staff. Here each source's own answer is shown, with the verdict the buyer's check
+    would reach now, and the session details (masked account, plan, expiry) that were pasted.
+
+    The session is validated and sealed to the procurement key at once; only procurement opens it,
+    for this one call, and nothing about it is stored (no check row) or audited. Use ONE session
+    once: the ChatGPT read is budgeted and de-duplicated for 6 h like a buyer's, so repeat queries
+    answer from the cache and never poll the vendors."""
+    import base64
+
+    from app.suppliers.direct_credential import CredentialError, validate_credential
+    from app.suppliers.gpt_session import GptSessionError, parse_gpt_session
+
+    await enforce(res.redis, "procurement:halfdiag", str(admin.id), 10, 3600)
+    if res.cred_sealer is None:
+        raise Unavailable("The check is not available right now", code="half_check_unavailable")
+    token = res.settings.procurement_token
+    if len(token) < 32:
+        raise Unavailable("The procurement service is not configured", code="procurement_off")
+    tid, uid, role = admin.tenant_id, admin.id, admin.role
+    product_id, variant_id, target = await _diag_target(db, tid, body)
+    try:
+        checked = validate_credential(target.vendor_product, body.session)
+    except CredentialError as exc:
+        raise Validation("The account session cannot be used", code=f"session_{exc.code}") from None
+    session_view: dict[str, Any] = {
+        "account": checked.email_masked,
+        "product": target.vendor_product,
+    }
+    if target.vendor_product == "gpt":
+        try:
+            parsed = parse_gpt_session(checked.canonical)
+            session_view.update(
+                plan_type=parsed.plan_type,
+                access_expires_at=parsed.access_expires_at.isoformat(),
+                session_expires_at=parsed.session_expires_at.isoformat()
+                if parsed.session_expires_at
+                else None,
+                expired=parsed.access_expires_at < datetime.now(timezone.utc),
+            )
+        except GptSessionError:  # validate_credential already accepted it: nothing more to say
+            pass
+    nonce = uuid.uuid4()
+    blob = res.cred_sealer.seal(checked.canonical, tenant_id=str(tid), order_id=f"halfdiag:{nonce}")
+    del checked
+    out: dict[str, Any] | None = None
+    try:
+        resp = await res.procurement.post(
+            "/internal/half-diagnose",
+            json={
+                "tenant_id": str(tid),
+                "user_id": str(uid),
+                "product_id": str(product_id),
+                "variant_id": str(variant_id) if variant_id else None,
+                "vendor_product": target.vendor_product,
+                "plan": target.plan,
+                "country": target.country,
+                "nonce": str(nonce),
+                "blob": base64.b64encode(blob).decode(),
+            },
+            headers={"X-Internal-Token": token},
+            timeout=90.0,
+        )
+        if resp.status_code == 200 and isinstance(resp.json(), dict):
+            out = resp.json()
+    except (httpx.HTTPError, ValueError):
+        out = None
+    finally:
+        del blob
+    if out is None:
+        raise Unavailable("The sources could not be read now", code="half_check_unavailable")
+    providers = out.get("providers") if isinstance(out.get("providers"), list) else []
+    verdict = out.get("verdict") if isinstance(out.get("verdict"), dict) else None
+    await audit(
+        db,
+        tenant_id=tid,
+        action="half_check.diagnosed",
+        actor_id=uid,
+        actor_role=role,
+        target=f"product:{product_id}",
+        detail={  # never the session: the masked account, the plan and each source's verdict
+            "account": session_view["account"],
+            "plan": target.plan,
+            "country": target.country,
+            "verdict": verdict,
+            "sources": [
+                {
+                    "supplier": p.get("supplier"),
+                    "status": p.get("status"),
+                    "reason": p.get("reason"),
+                }
+                for p in providers
+                if isinstance(p, dict)
+            ],
+        },
+        ip=client_ip(request),
+    )
+    await db.commit()
+    return {
+        "plan": target.plan,
+        "country": target.country,
+        "product_id": str(product_id),
+        "variant_id": str(variant_id) if variant_id else None,
+        "session": session_view,
+        "verdict": verdict,
+        "providers": providers,
+        "error": out.get("error"),
+    }
+
+
 @router.post("/half-checks/{check_id}/decision")
 async def decide_half_check(
     check_id: uuid.UUID,

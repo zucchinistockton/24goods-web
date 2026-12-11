@@ -1378,8 +1378,10 @@ class ZovoCardSupplier:
             quotes_optional=dr.real_sandbox(self.client.config.base_url, self.env),
         )
         quote = pf.quotes.get(plan)
+        # ADR-068: "the vendor did not price this plan" is not a verdict on the account
+        status = "eligible" if ok else ("unavailable" if reason in dr.NOT_PRICED else "ineligible")
         return HalfCheck(
-            "eligible" if ok else "ineligible",
+            status,
             reason,
             quote=quote,
             account_mask=pf.account_mask,
@@ -1547,14 +1549,19 @@ class ZovoCardSupplier:
                 # second line of defence of issue #27: the vendor refuses a half-price key for an
                 # account that is not eligible BEFORE any charge and never falls back to full
                 # price. It is a definite refusal here too (staff refund), never a retry.
-                ok, _ = dr.half_eligibility(
+                ok, why = dr.half_eligibility(
                     pf,
                     spec.plan,
                     datetime.now(timezone.utc),
                     quotes_optional=dr.real_sandbox(self.client.config.base_url, self.env),
                 )
-                # EVERY reason the preflight gives (blocked, waiting, subscribed, no quote...)
-                if not ok:
+                # EVERY reason the preflight gives about the ACCOUNT (blocked, waiting, subscribed,
+                # quote_error) is a definite refusal. ADR-068: the preflight not PRICING the
+                # half-price key is not one of them - it refused accounts that are eligible - so
+                # the order is sent and the vendor decides: it enforces the offer on the key we
+                # ask for and refuses before any charge [I], and a clean pre-charge refusal still
+                # fails over to the standby source (ADR-054).
+                if not ok and why not in dr.NOT_PRICED:
                     return Result(Outcome.FATAL, error_code="half_price_ineligible", **seen)
             if pf.quote_error:  # the vendor: do not create an order while quote_error is set
                 return Result(Outcome.RETRYABLE, error_code="quote_error", **seen)

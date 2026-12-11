@@ -122,6 +122,10 @@ async def read_eligibility(
         headers.clear()
         if own:
             await http.aclose()
+        else:
+            # a shared client (the worker's, ADR-068) must not carry one account's cookies into
+            # the next account's read: ChatGPT sets its own, and they would link the two
+            http.cookies.clear()
     if resp.status_code == 401:
         raise CheckUnavailable("session_expired")
     if resp.status_code != 200:

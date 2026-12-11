@@ -490,7 +490,10 @@ def lookup_verdict(data: Any) -> HalfCheck:
     ``unavailable``, never a pass. The e-mail, ids and subscription details are not read."""
     if not isinstance(data, dict) or data.get("ok") is not True:
         return HalfCheck("unavailable", "lookup_unreadable")
-    flag = data.get("plus_half")
+    flag_raw = data.get("plus_half")
+    # ADR-068: match the flag inside the vendor's wording ("有资格（5折）"), not only on its own;
+    # the two words never contain each other, so neither can be read as the other
+    flag = flag_raw.strip() if isinstance(flag_raw, str) else flag_raw
     promo = data.get("plus_half_id")
     promos = (promo,) if isinstance(promo, str) and _PROMO_RE.fullmatch(promo) else ()
     label = data.get("session_plan")
@@ -499,13 +502,13 @@ def lookup_verdict(data: Any) -> HalfCheck:
     active = isinstance(cards, list) and any(
         isinstance(c, dict) and c.get("active") is True for c in cards
     )
-    if flag == HALF_ELIGIBLE or promos:
+    if (isinstance(flag, str) and HALF_ELIGIBLE in flag) or promos:
         if active:
             return HalfCheck(
                 "ineligible", "subscription_active", current_plan=current, promotions=promos
             )
         return HalfCheck("eligible", "", current_plan=current, promotions=promos)
-    if flag == HALF_INELIGIBLE:
+    if isinstance(flag, str) and HALF_INELIGIBLE in flag:
         return HalfCheck("ineligible", "no_half_price_promo", current_plan=current)
     return HalfCheck("unavailable", "lookup_unreadable")
 

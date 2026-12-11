@@ -403,6 +403,34 @@ export interface ManualCheck {
   waiting_minutes: number | null
   overdue: boolean
 }
+/** ADR-068: one source's own answer about a pasted session (staff diagnostic). */
+export interface HalfProvider {
+  supplier: 'zovocard' | 'zzshu' | 'chatgpt' | string
+  status: 'passed' | 'ineligible' | 'unavailable' | 'session_invalid' | string
+  reason: string
+  quote: { amount_minor: number; currency: string; exponent: number } | null
+  current_plan: string | null
+  promotions: string[]
+  plan_type: string | null
+  campaigns: string[]
+}
+export interface HalfDiagnosis {
+  plan: string
+  country: string | null
+  product_id: string
+  variant_id: string | null
+  session: {
+    account: string | null
+    product: string
+    plan_type?: string
+    access_expires_at?: string
+    session_expires_at?: string | null
+    expired?: boolean
+  }
+  verdict: { status: string; reason: string } | null
+  providers: HalfProvider[]
+  error?: string | null
+}
 export interface GenerateInput {
   product_id: string
   supplier_id: string
@@ -429,6 +457,8 @@ export function createRegionsApi(c: ApiClient) {
     generate: (b: GenerateInput) => c.post<GenerateResult>(`${base}/generate-variants`, b),
     checks: (status: ManualCheck['status'] | 'all' = 'manual_pending') => c.get<{ items: ManualCheck[] }>(`${base}/half-checks`, { status }),
     decide: (id: string, approve: boolean) => c.post<{ id: string; status: string }>(`${base}/half-checks/${seg(id)}/decision`, { approve }),
+    /** ADR-068: ask every source about ONE pasted session (use a session once; nothing is stored) */
+    diagnose: (b: { session: string; product_id?: string; variant_id?: string }) => c.post<HalfDiagnosis>(`${base}/half-checks/diagnose`, b),
   }
 }
 
