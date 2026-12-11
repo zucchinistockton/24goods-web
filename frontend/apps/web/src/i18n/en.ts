@@ -741,6 +741,11 @@ export default {
   pay: {
     method: 'Payment method',
     networkHint: 'Pick the network you will send from',
+    scam: {
+      title: 'Pay only for your own order',
+      order: 'Order {no} · {amount}',
+      body: 'Did someone else send you this code or link (a "refund", a part-time job, a friend or seller asking you to pay)? Stop: it is a scam. {store} never asks you to pay for anyone else.',
+    },
     rate: 'Fee {rate}',
     usdtTitle: 'Pay with USDT',
     network: 'Network',

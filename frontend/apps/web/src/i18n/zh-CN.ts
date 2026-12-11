@@ -738,6 +738,11 @@ const zhCN: WebMessages = {
   pay: {
     method: '支付方式',
     networkHint: '请选择你转账所用的网络',
+    scam: {
+      title: '只为你自己的订单付款',
+      order: '订单 {no} · {amount}',
+      body: '如果这个付款码或链接是别人发给你的（"退款"、刷单兼职、朋友或卖家让你代付），请立即停止：这是诈骗。{store} 绝不会让你替他人付款。',
+    },
     rate: '手续费 {rate}',
     usdtTitle: 'USDT 支付',
     network: '网络',
