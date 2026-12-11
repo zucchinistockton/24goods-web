@@ -1,6 +1,6 @@
 """Card pool reads and the card-rules writes of the ZovoCard direct API (issue #29 part 2).
 
-Vendor docs (``docs/research/zovocard/zovocard-openapi.md`` §6.18.5a): ``GET /cards``,
+Vendor docs (``docs/research/zovocard/zovocard-direct.md`` §6.18.5a): ``GET /cards``,
 ``GET /gpt-direct/cards/{id}/usage``, ``GET /gpt-direct/card-pool/schedule``,
 ``GET`` / ``PUT /gpt-direct/card-rules``, ``POST /gpt-direct/cards/reset-usage``. Request shapes are
 [V] (documented); response shapes marked [I] are inferred and parsed defensively: whatever is not

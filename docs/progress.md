@@ -6,6 +6,33 @@ Update this file in every PR. Phases are defined in [review-v2.md §8](review-v2
 
 **Hand-off 2026-11-18 (after PR #49; the owner's order #29 → #30 → #31 is done on the demo). START HERE.**
 
+- **2026-12-11 ZovoCard docs refreshed, §6.21 declined, and the captcha wait is named (ADR-069).**
+  The owner's new bundle replaced the single `zovocard-openapi.md` with `zovocard-direct.md`
+  (top-up + CDK, §6.18–§6.21) and `zovocard-cards.md` (account and card operations, §6.1–§6.17),
+  and added `zovocard-fx.md` (price / FX snapshots, card-BIN effective rates) and
+  `zovocard-proxy.md`. That directory is git-ignored (the repo is public), so the refresh lives on
+  the dev box with a `README.local.md` recording each bundle and an `_archive/` of the previous
+  one; only the references in tracked files moved. Nothing documented before was lost: every
+  section heading of the old file exists somewhere in the new bundle.
+  New vendor features read: **6.18.0.2 Gemini / Google One AI** (credential = Google cookie JSON
+  or `email----password[----TOTP]`, plans `ai_plus_monthly` … `ai_ultra_monthly`, payment region
+  **US or JP only**, read-only preflight, no preflight token), 6.18.0.3 Hermes, 6.18.0.4
+  per-product access switches, 6.18.8c CDK captcha, 6.18b session refresh, 6.19a subscription and
+  billing query, **6.21 customer self-service captcha → declined, ADR-069** (it needs `js.stripe.com`
+  in the buyer's browser against invariant 8, inside a 180 s window, and a challenge finished
+  after the deadline still charges the card with the order already failed and no vendor
+  reimbursement; a captcha the vendor cannot solve ends `failed_precharge` with nothing charged,
+  which already fails over to zzshu). What the decision did add: `map_progress` returns a
+  buyer-safe `note` (`verifying`) while the vendor's stage is a captcha, so the order page explains
+  a wait of up to three minutes instead of showing a stalled "processing" — the staff side
+  (Telegram `event_direct_verify` + staff SSE `attention`) already existed.
+  Live read of our own account (`GET /gpt-direct/plans?product=gemini`): all five Gemini plans
+  `purchasable`, service fee 0, regions US (USD) and JP (JPY); `ai_pro_monthly` is $19.99 in the US
+  and ¥2,900 in Japan, and with JPY at 161.23/USD (vendor `/fx/rates`) **JP is the cheaper route**
+  at ≈$18.0 against $19.99. **Next:** Gemini support in the direct engine and the product listing
+  at 158 CNY routed to JP (owner 2026-12-11); every GPT plan we sell needs a zzshu standby, which
+  ADR-069 makes an operational requirement rather than a nice-to-have.
+
 - **2026-12-11 One build per deploy (`fix/deploy-one-build`, owner request after the procurement
   drift).** `scripts/prod.sh deploy [tag]` no longer deploys "whatever `:main` means right now":
   it pulls the tag by name, resolves it to a content **digest**, reads the build revision from the

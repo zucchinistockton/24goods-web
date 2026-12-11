@@ -5,6 +5,8 @@ import type { DirectProgress, DirectProgressStep, ProgressStepState } from './ty
 
 const STATES: ProgressStepState[] = ['done', 'current', 'todo', 'failed', 'attention']
 const OUTCOMES = ['active', 'completed', 'failed', 'attention'] as const
+/** ADR-069: the only `note` keys the page knows; anything else is dropped. */
+const NOTES = ['verifying'] as const
 
 export function clampPercent(v: unknown): number {
   const n = typeof v === 'number' && Number.isFinite(v) ? Math.round(v) : 0
@@ -32,6 +34,7 @@ export function normaliseProgress(raw: unknown): DirectProgress | null {
     outcome,
     terminal: r.terminal === true,
     reason: typeof r.reason === 'string' ? r.reason : null,
+    note: (NOTES as readonly string[]).includes(r.note as string) ? (r.note as string) : null,
     steps,
     completed_at: typeof r.completed_at === 'string' || typeof r.completed_at === 'number' ? r.completed_at : null,
   }
