@@ -10,8 +10,11 @@ import { computed, onBeforeUnmount, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import type { DirectProduct, HalfCheck, HalfCheckMethod } from '@24goods/shared'
 import { api } from '../api'
+import { isPowAbort, usePow } from '../composables/usePow'
+import { useAuthStore } from '../stores/auth'
 import { toastError } from '../ui'
 import DirectSessionSheet from './DirectSessionSheet.vue'
+import PowStatus from './PowStatus.vue'
 
 const props = defineProps<{
   show: boolean
@@ -27,6 +30,8 @@ const emit = defineEmits<{
   passed: [id: string, session: string | null, confirmed: boolean, share: boolean]
 }>()
 const { t, te } = useI18n()
+const auth = useAuthStore()
+const pow = usePow()
 
 const step = ref<'session' | 'busy' | 'result'>('session')
 const result = ref<HalfCheck | null>(null)
@@ -67,9 +72,12 @@ async function run(session: string | null) {
   step.value = 'busy'
   kept = session
   try {
-    result.value = await api.halfChecks.create(props.productId, props.variantId, session)
+    // a guest (instant) account proves work for every check; a registered one does not (issue #131)
+    const proof = auth.user?.is_instant ? await pow.run('halfcheck') : null
+    result.value = await api.halfChecks.create(props.productId, props.variantId, session, proof)
     step.value = 'result'
   } catch (e) {
+    if (isPowAbort(e)) return // the sheet was closed while solving
     toastError(e)
     // an unusable session or an unavailable check: back to the paste step (or close for manual)
     if (props.method === 'manual') emit('update:show', false)
@@ -97,6 +105,7 @@ function proceed() {
   emit('passed', r.id, s, r.status === 'manual_pending', keptShare)
 }
 function close() {
+  pow.cancel()
   kept = null
   result.value = null
   emit('update:show', false)
@@ -120,6 +129,7 @@ onBeforeUnmount(() => {
       <template v-if="step === 'busy'">
         <van-loading size="28" />
         <p class="msg">{{ t('halfcheck.checking') }}</p>
+        <PowStatus :solving="pow.solving.value" :progress="pow.progress.value" />
       </template>
       <template v-else-if="result">
         <h2 :class="{ good: ok, bad: !ok }">

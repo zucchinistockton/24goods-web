@@ -764,7 +764,7 @@ export interface ResellerPayout {
   created_at: string
   decided_at: string | null
 }
-export type PowScope = 'instant' | 'register' | 'lookup' | 'login'
+export type PowScope = 'instant' | 'register' | 'lookup' | 'login' | 'halfcheck'
 export interface PowChallenge {
   challenge: string
   bits: number

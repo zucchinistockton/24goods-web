@@ -131,3 +131,5 @@ class HalfCheckIn(BaseModel):
     # the buyer's account session, used ONLY for the eligibility read (sealed at once, never
     # stored in plaintext, never logged, never echoed); not needed for the ``manual`` method
     session: str | None = Field(None, max_length=70000, repr=False)
+    # an instant (guest) buyer solves a ``halfcheck`` proof of work per check (issue #131 §3)
+    pow: PowIn | None = None

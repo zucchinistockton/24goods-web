@@ -893,3 +893,29 @@ have no procurement job: the only exit was a refund, even when staff could get a
 **Consequences.** The 2026-12-03 case is accepted in one step with a balanced ledger; anything that does not match
 exactly still ends in a refund. The price-change confirmation costs staff one extra click while a QR is open. A
 hand-over is admin-only and audited (`order.hold_released`, outcome `deliver`, card id, never the code).
+
+### ADR-059: Instant (guest) buyers may run the half-price check, behind a proof of work (issue #131, 2026-12-11)
+
+**Context.** `POST /half-checks` refused instant accounts (`half_check_register`): a guest account is free to mint, so
+the per-buyer limit (6 checks / 10 min) bounded nothing and the check could become an account-validity oracle for
+stolen sessions. In practice every half-price buyer who started as a guest was sent to register or sign in first,
+while the regular direct top-up plans (`upstream_direct` account pre-check) already serve guests.
+
+**Decision.**
+- The service no longer refuses instant accounts. The route makes an instant buyer pay for each check instead:
+  a fresh self-hosted proof of work in the new `halfcheck` scope (`GET /pow/challenge?scope=halfcheck`, single use,
+  verified BEFORE any budget is spent, so a request without one cannot use up a network's budget), then instant-only
+  budgets on top of the limits every buyer has: 3 checks / 10 min and 10 / day per address, 30 / day per /24 (/48)
+  network (`INSTANT_PER_*` in `orders/halfcheck.py`).
+- Registered accounts are unchanged (no proof of work). Turnstile is not added: the shop's Turnstile actions are a
+  fixed list, and the proof of work is self-hosted (no third-party dependency, China reachable).
+- The other guards stay: coarse buyer reasons, the sealed session, the keyed token cache in procurement
+  (`rl:proc:halfcheck-tok:*`, one vendor read per session token), the check bound to buyer + product + variant +
+  account. `chatgpt_direct` keeps its 24 h account-age rule, so a fresh guest account can be checked by
+  `vendor_preflight` (the default, and production's method) or `manual`, not by `chatgpt_direct`.
+- Storefront: a guest who buys a half-price plan gets an instant account first, then the check sheet (which solves the
+  proof of work with a progress bar), then the order. No login / register redirect.
+
+**Consequences.** Guests buy half-price plans without registering. Probing sessions through the check costs one proof
+of work per attempt and is capped per address and network regardless of how many guest accounts are minted. A shared
+address (carrier NAT, an office) hosts at most 3 guest checks per 10 minutes; registered buyers there are not affected.

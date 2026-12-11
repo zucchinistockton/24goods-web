@@ -558,15 +558,68 @@ async def _manual_order(env, hp, buyer, confirm: bool = True):
     return chk, r
 
 
-async def test_the_check_needs_a_registered_account_and_open_manual_checks_are_capped(env, hp):
-    await _setup(env, hp, method="manual")
+async def _instant(env):
+    """A buyer whose account is an instant (guest) one."""
     guest, gu = await env.login("buyer")
     async with env.owner_session() as db:
         await db.execute(text("UPDATE users SET is_instant = true WHERE id = :i"), {"i": gu.id})
         await db.commit()
-    r = await _check(guest, hp)
-    assert r.status_code == 403 and r.json()["error"]["code"] == "half_check_register"
+    return guest
+
+
+async def _instant_check(guest, hp: DUp, session: str | None = None):
+    from tests.helpers import solve_pow
+
+    body = {"product_id": str(hp.product.id), "pow": await solve_pow(guest, "halfcheck")}
+    if session is not None:
+        body["session"] = session
+    return await guest.post(f"{API}/half-checks", json=body)
+
+
+async def test_an_instant_buyer_checks_with_a_proof_of_work_and_buys(env, hp):
+    """issue #131 §3: a guest account checks and orders without registering, but every check
+    costs a fresh proof of work, which is single use and bound to the ``halfcheck`` scope."""
+    await _setup(env, hp)
+    guest = await _instant(env)
+    session = gpt_session(new_marker())
+    r = await _check(guest, hp, session)  # no proof of work
+    assert r.status_code == 428 and r.json()["error"]["code"] == "pow_required"
+    from tests.helpers import solve_pow
+
+    other_scope = await solve_pow(guest, "lookup")
+    body = {"product_id": str(hp.product.id), "session": session, "pow": other_scope}
+    r = await guest.post(f"{API}/half-checks", json=body)
+    assert r.status_code == 422 and r.json()["error"]["code"] == "pow_invalid"
     assert await env.scalar("SELECT count(*) FROM half_price_checks") == 0
+    proof = await solve_pow(guest, "halfcheck")
+    body["pow"] = proof
+    r = await guest.post(f"{API}/half-checks", json=body)
+    assert r.status_code == 200 and r.json()["status"] == "passed", r.text
+    chk = r.json()
+    r = await guest.post(f"{API}/half-checks", json=body)  # the same proof again
+    assert r.status_code == 422 and r.json()["error"]["code"] == "pow_invalid"
+    r = await _order(guest, hp, session, chk["id"])
+    assert r.status_code == 200, r.text
+    assert (await _status(env, chk["id"]))[0] == "passed"
+
+
+async def test_instant_checks_have_a_tight_address_budget_registered_buyers_do_not(env, hp):
+    await _setup(env, hp, method="manual")  # nothing is read: only the budgets are under test
+    from app.modules.orders import halfcheck as oh
+
+    n = oh.INSTANT_PER_IP[0]
+    # several guest accounts on one address share the address budget
+    for _ in range(n):
+        assert (await _instant_check(await _instant(env), hp)).status_code == 200
+    r = await _instant_check(await _instant(env), hp)
+    assert r.status_code == 429
+    # a registered buyer on the same address needs no proof of work and is not held by it
+    buyer, _ = await env.login("buyer")
+    assert (await _check(buyer, hp)).status_code == 200
+
+
+async def test_open_manual_checks_are_capped(env, hp):
+    await _setup(env, hp, method="manual")
     buyer, _ = await env.login("buyer")
     for _ in range(3):
         assert (await _check(buyer, hp)).status_code == 200

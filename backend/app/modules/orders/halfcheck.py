@@ -46,6 +46,11 @@ log = logging.getLogger("app.orders.halfcheck")
 CHECK_TTL = timedelta(minutes=30)  # a passed check is valid for creating an order this long
 MAX_OPEN_MANUAL = 3  # unconsumed ``manual_pending`` checks one buyer may hold at once
 MANUAL_SLA = timedelta(minutes=60)  # staff should decide a held manual check within this
+# instant (guest) buyers, on top of the per-user and per-address limits every buyer has:
+# (checks, window seconds) per address, per address and day, per /24 (/48) network and day
+INSTANT_PER_IP = (3, 600)
+INSTANT_PER_IP_DAY = (10, 86400)
+INSTANT_PER_NET_DAY = (30, 86400)
 USABLE = ("passed", "manual_pending", "manual_approved")
 OPEN = tuple(
     getattr(HalfPriceCheck, c)
@@ -205,9 +210,10 @@ async def create_check(
     session: str | None,
 ) -> dict[str, Any]:
     tid, uid = user.tenant_id, user.id
-    if user.is_instant:
-        # an instant guest account is free to mint: the check would be an account-validity oracle
-        raise Forbidden("Register an account to check eligibility", code="half_check_register")
+    # an instant (guest) buyer may check too (issue #131 §3): the route has already made them pay a
+    # proof of work and the instant address / network budgets, so minting guest accounts does not
+    # turn the check into a cheap account-validity oracle. ``chatgpt_direct`` still needs an
+    # account that is a day old or has paid once (``_account_old_enough``).
     target = await requirement(db, tid, product_id, variant_id)
     if target is None:
         raise Conflict("This item needs no eligibility check", code="half_check_not_required")
