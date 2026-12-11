@@ -6,6 +6,14 @@ Update this file in every PR. Phases are defined in [review-v2.md §8](review-v2
 
 **Hand-off 2026-11-18 (after PR #49; the owner's order #29 → #30 → #31 is done on the demo). START HERE.**
 
+- **2026-12-11 Pay pages open the order; chat values without icons (`feat/pay-redirect-smart-text`, owner round 2
+  items 8 + 9, frontend only).** Alipay and USDT pay pages: once the payment shows, "Opening your order in 3 s…" then
+  the order page (codes, delivery) replaces the pay page; "Stay here" cancels; the countdown pauses in a background
+  tab; a cart checkout (`C…`) goes to the order list; "View order" now opens the order itself. Chat smart text: an
+  email, order number or number is plain underlined text (the ✉ / 🧾 / # icons read as labels); a tap opens a small
+  sheet: Copy, Call (7-15 digit numbers, `tel:` with digits only), Send email (`mailto:`), View order, and in the staff
+  console "Search orders" (Orders list filtered by the value, new tab). Links still ask before opening. 44 px actions,
+  Escape closes. Tests: `linkify.test.ts` (+ numbers, phone rule), `smart-text.test.ts`, `paid-redirect.test.ts`.
 - **2026-12-11 Batches 2-4 deployed to production (`71b699e`: #142 / #143 half-price for guests + zzshu fallback and
   shadow, #144 delivery labels per language, #145 buyer-price calculator, #148 payment channels per product, #147
   anti-scam notice, #149 inbox buyer-risk panel; test fixes #141 / #146) (`docs/batch24-closeout`).** Owner decisions:

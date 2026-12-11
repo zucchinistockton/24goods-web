@@ -5,6 +5,7 @@ import { useI18n } from 'vue-i18n'
 import { formatPrice, safePayUrl, type EpayPaymentView } from '@24goods/shared'
 import { api } from '../api'
 import ScamNotice from '../components/ScamNotice.vue'
+import { paidTarget, usePaidRedirect } from '../lib/paidRedirect'
 import { useSiteStore } from '../stores/site'
 import { toastError } from '../ui'
 
@@ -19,6 +20,7 @@ const failed = ref(false)
 const busy = ref(false)
 const qr = computed(() => view.value?.qr_svg ? `data:image/svg+xml;base64,${btoa(view.value.qr_svg)}` : '')
 const done = computed(() => !!view.value && ['paid', 'delivered', 'completed'].includes(view.value.status))
+const redirect = usePaidRedirect(done, no, router)
 const touch = typeof matchMedia === 'function' && matchMedia('(pointer: coarse)').matches
 // Only the shop's own hop link or Alipay's own QR host: never an upstream gateway domain.
 const openUrl = computed(() => touch && view.value?.open_url ? safePayUrl(view.value.open_url, undefined, ['qr.alipay.com']) : null)
@@ -47,7 +49,13 @@ onBeforeUnmount(() => clearInterval(timer))
       <van-loading v-if="busy && !view" />
       <template v-if="view">
         <h2>{{ formatPrice(view.amount, view.currency, locale) }}</h2>
-        <p v-if="done">{{ t('pay.confirmed') }}</p>
+        <template v-if="done">
+          <p>{{ t('pay.confirmed') }}</p>
+          <p v-if="redirect.left.value !== null" class="muted redirect">
+            {{ t('pay.openingOrder', { n: redirect.left.value }) }}
+            <button type="button" class="stay" @click="redirect.stay">{{ t('pay.stayHere') }}</button>
+          </p>
+        </template>
         <p v-else-if="view.status === 'manual_review'">{{ t('pay.review') }}</p>
         <p v-else-if="view.expired">{{ t('pay.expired') }}</p>
         <template v-else>
@@ -60,8 +68,8 @@ onBeforeUnmount(() => clearInterval(timer))
         </template>
       </template>
       <p v-if="failed">{{ t('pay.loadFail') }}</p>
-      <van-button round block :loading="busy" @click="load">{{ t('epay.refresh') }}</van-button>
-      <van-button round block plain @click="router.push('/orders')">{{ t('pay.viewOrder') }}</van-button>
+      <van-button v-if="!done" round block :loading="busy" @click="load">{{ t('epay.refresh') }}</van-button>
+      <van-button round block :plain="!done" :type="done ? 'primary' : 'default'" @click="router.push(paidTarget(no))">{{ t('pay.viewOrder') }}</van-button>
     </section>
   </div>
 </template>
@@ -93,6 +101,23 @@ onBeforeUnmount(() => clearInterval(timer))
   padding: 8px;
   background: #fff;
   border-radius: var(--radius-s);
+}
+.redirect {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: center;
+  gap: 4px 8px;
+}
+.stay {
+  min-height: 44px;
+  padding: 0 8px;
+  border: 0;
+  background: none;
+  color: inherit;
+  font: inherit;
+  text-decoration: underline;
+  cursor: pointer;
 }
 .wallet-link {
   display: block;

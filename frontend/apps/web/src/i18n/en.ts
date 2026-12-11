@@ -763,6 +763,8 @@ export default {
     confirmTip: 'Blockchain confirmation usually takes 1–3 minutes. You can stay here or check My orders — the status updates automatically.',
     exact: 'Send the exact amount shown, in USDT on the network above only. Other networks or amounts are not credited automatically.',
     viewOrder: 'View order',
+    openingOrder: 'Opening your order in {n} s…',
+    stayHere: 'Stay here',
     loadFail: 'Could not load the payment details.',
     simulate: 'Simulate payment (demo only)',
     qrAlt: 'QR code of the receiving address',
