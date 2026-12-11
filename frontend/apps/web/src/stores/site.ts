@@ -56,12 +56,30 @@ export const useSiteStore = defineStore('site', () => {
       /* private mode / blocked storage: the pick just isn't remembered */
     }
   }
-  /** Channel used for pay + fee display: the pick if still enabled, else Alipay, else the first enabled. */
+  /**
+   * ADR-063: the item on screen may be payable with only some channels (product `pay_channels`,
+   * or the server's per-order / per-cart `channel_totals` keys). Set by the page showing it,
+   * cleared when it leaves; null = every enabled channel. A convenience only: the server refuses
+   * any other channel.
+   */
+  const allowed = ref<string[] | null>(null)
+  function restrict(ids: string[] | null | undefined): void {
+    allowed.value = ids ? [...ids] : null
+  }
+  const offered = computed<PaymentChannel[] | null>(() => {
+    const ids = allowed.value
+    return ids && channels.value ? channels.value.filter((c) => ids.includes(c.id)) : channels.value
+  })
+  /** Fewer channels than the shop offers can be used for the item on screen. */
+  const restricted = computed(
+    () => !!offered.value && !!channels.value && offered.value.length < channels.value.length,
+  )
+  /** Channel used for pay + fee display: the pick if still offered, else Alipay, else the first offered. */
   const channel = computed<PaymentChannel | null>(
     () =>
-      channels.value?.find((c) => c.id === selectedId.value) ??
-      channels.value?.find((c) => c.id === DEFAULT_PAY_CHANNEL) ??
-      channels.value?.[0] ??
+      offered.value?.find((c) => c.id === selectedId.value) ??
+      offered.value?.find((c) => c.id === DEFAULT_PAY_CHANNEL) ??
+      offered.value?.[0] ??
       null,
   )
   const permille = computed(() => channel.value?.permille ?? 0)
@@ -102,6 +120,9 @@ export const useSiteStore = defineStore('site', () => {
     site,
     channels,
     channel,
+    offered,
+    restricted,
+    restrict,
     selectedId,
     select,
     permille,

@@ -135,6 +135,7 @@ onBeforeUnmount(() => {
   offs.forEach((off) => off())
   clearInterval(timer)
   site.orderStoreName = null
+  site.restrict(null)
   secrets.value = []
 })
 
@@ -259,6 +260,16 @@ async function cancelIt() {
 // ---- combined checkout (siblings) ----
 const checkout = ref<CheckoutView | null>(null)
 const siblings = ref<Order[]>([])
+/** ADR-063: offer only the channels the server priced for this order / its checkout. */
+watch(
+  () => {
+    const o = order.value
+    if (o?.status !== 'pending_payment') return null
+    return (o.checkout_no ? checkout.value?.channel_totals : o.channel_totals) ?? null
+  },
+  (ct) => site.restrict(ct ? Object.keys(ct) : null),
+  { immediate: true },
+)
 watch(
   () => order.value?.checkout_no,
   async (no) => {

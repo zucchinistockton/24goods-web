@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onMounted, ref } from 'vue'
+import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { useRouter } from 'vue-router'
 import { useI18n } from 'vue-i18n'
 import { ProductThumb } from '@24goods/shared/ui'
@@ -56,6 +56,20 @@ function toRow(l: CartLine) {
   return { line: l, q, available: !off, loaded: !!q }
 }
 const rows = computed(() => cart.availableLines.map(toRow))
+/** ADR-063: the channels every selected line allows (null = no line restricts its channels). */
+const payAllowed = computed<string[] | null>(() => {
+  let out: string[] | null = null
+  for (const l of cart.payable) {
+    const ids = cart.quoteByProduct.get(l.key)?.pay_channels
+    if (!ids) continue
+    out = out === null ? [...ids] : out.filter((x) => ids.includes(x))
+  }
+  return out
+})
+watch(payAllowed, (ids) => site.restrict(ids), { immediate: true })
+onBeforeUnmount(() => site.restrict(null))
+/** No channel can pay all selected lines: they are checked out separately. */
+const noChannel = computed(() => payAllowed.value !== null && !!site.channels && !site.offered?.length)
 /** U10: lines being paid that are pre-orders; the buyer confirms their windows once, before checkout. */
 const hasPreorder = computed(() => cart.payable.some((l) => !!cart.quoteByProduct.get(l.key)?.preorder))
 const preorderOk = ref(false)
@@ -184,6 +198,10 @@ async function checkout() {
   if (busy.value) return
   if (!cart.payableCount) {
     showToast(t('cart.nothingSelected'))
+    return
+  }
+  if (noChannel.value) {
+    showToast(t('pay.noneCommon'))
     return
   }
   if (!auth.loggedIn && !site.features.guest_checkout) {

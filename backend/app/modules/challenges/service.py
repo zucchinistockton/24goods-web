@@ -31,6 +31,7 @@ from app.core.settings_v5 import section
 from app.core.turnstile import require_turnstile
 from app.models import Checkout, Order, User
 from app.modules.content.site import tenant_settings
+from app.modules.orders import paychannels
 from app.modules.payments.channels import channel_cfg
 
 TTL_S = 180
@@ -138,6 +139,12 @@ def check_marker(
 ) -> None:
     if expected is not None and not hmac.compare_digest(marker(target, orders), expected):
         raise ChallengeInvalid("The order changed; request a new challenge")
+
+
+async def _allowed(db: AsyncSession, tenant: uuid.UUID, ctx: dict, channel: str) -> None:
+    """ADR-063: the item(s) behind the payment allow this channel (422 otherwise)."""
+    allow = await paychannels.for_target(db, tenant, ctx["target"], uuid.UUID(ctx["id"]))
+    paychannels.require(channel, allow)
 
 
 async def context(
@@ -248,6 +255,7 @@ async def issue(
         ctx = await context(db, tenant, user, body.target, body.ref, body.channel)
         if not channel_cfg(ts, body.channel).enabled:
             raise Unavailable("Payment channel is not available")
+        await _allowed(db, tenant, ctx, body.channel)
     elif not browser:
         raise ChallengeInvalid("Browser binding is required")
     settings = pow_settings(res)
@@ -348,6 +356,8 @@ async def pay(
     ctx = await context(db, user.tenant_id, user, target, ref, body.channel)
     if not channel_cfg(ts, body.channel).enabled:
         raise Unavailable("Payment channel is not available")
+    # before the reservation: a refused channel must not leave the payment "uncertain"
+    await _allowed(db, user.tenant_id, ctx, body.channel)
     expected = binding(request, res, user.tenant_id, ts, "payment_initiation", None, user, ctx)
     reservation_key = "pow:payment-reservation:" + str(user.tenant_id) + ":" + ctx["id"]
     idem = digest(body.idempotency_key)

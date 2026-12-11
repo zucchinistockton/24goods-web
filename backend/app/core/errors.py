@@ -90,6 +90,18 @@ class FeeChannelMismatch(ApiError):
     status, code = 409, "fee_channel_mismatch"
 
 
+class ChannelNotAllowed(ApiError):
+    """This item cannot be paid with this payment method"""
+
+    status, code = 422, "channel_not_allowed"
+
+
+class ChannelConflictInCart(ApiError):
+    """These items have no payment method in common; check them out separately"""
+
+    status, code = 422, "channel_conflict_in_cart"
+
+
 class BuyerInputRequired(ApiError):
     """This product needs the order information"""
 

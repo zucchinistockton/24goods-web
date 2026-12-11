@@ -106,6 +106,8 @@ export interface ProductSummary {
   variant_options?: boolean
   /** issue #27: a half-price plan is sold here (check eligibility before paying). */
   half_price?: boolean
+  /** ADR-063: the only payment channels this item can be paid with; null = any the shop offers. */
+  pay_channels?: string[] | null
 }
 export type ProductStatus = 'active' | 'draft'
 export interface Product extends ProductSummary {
@@ -497,6 +499,8 @@ export interface CartQuoteLine {
   delivery_eta_hours?: number | null
   /** U10: pre-order line (the buyer confirms the window at checkout). */
   preorder?: PreorderWindow | null
+  /** ADR-063: the only payment channels this line can be paid with; null = any. */
+  pay_channels?: string[] | null
 }
 /** U10: pay now, delivered within min_days..max_days after payment. */
 export interface PreorderWindow {
@@ -529,6 +533,8 @@ export interface CartQuote {
   /** channel the quote was priced with + the totals for every enabled channel (per-line ceiling) */
   channel?: string
   channel_totals?: ChannelTotals
+  /** ADR-063: the lines share no payment channel (check them out separately). */
+  channel_conflict?: boolean
 }
 
 /** v3: how delivered codes are presented (from the product, snapshotted on the order). */

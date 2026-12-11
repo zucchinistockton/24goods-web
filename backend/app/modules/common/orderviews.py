@@ -86,6 +86,10 @@ async def refund_references(db: AsyncSession, orders: list[Order]) -> dict[uuid.
     }
 
 
+def _allow(p: Product | None) -> list[str] | None:
+    return p.pay_channels if p is not None else None
+
+
 async def order_views(
     db: AsyncSession, orders: list[Order], *, owner_id: uuid.UUID | None, lang: str = "en"
 ) -> list[dict[str, Any]]:
@@ -160,8 +164,13 @@ async def order_views(
         order_view(
             o,
             refund_reference=refunds.get(o.id),
+            # ADR-063: only the channels the order's product allows (read at pay time as well)
             channel_totals=channel_totals_view(
-                totals_by_channel(ts_by_tenant[o.tenant_id], [(o.subtotal_minor, o.discount_minor)])
+                totals_by_channel(
+                    ts_by_tenant[o.tenant_id],
+                    [(o.subtotal_minor, o.discount_minor)],
+                    _allow(products.get(o.product_id) if o.product_id else None),
+                )
             )
             if o.status == "pending_payment"
             else None,

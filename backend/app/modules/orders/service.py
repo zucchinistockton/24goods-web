@@ -68,7 +68,7 @@ from app.modules.common.vcc import ensure_sellable
 from app.modules.common.views import REVEALABLE, order_card_payload
 from app.modules.content.site import tenant_settings
 from app.modules.orders import direct as direct_svc
-from app.modules.orders import halfcheck
+from app.modules.orders import halfcheck, paychannels
 from app.modules.orders import sms as sms_svc
 from app.modules.orders.events import add_event, snapshot
 from app.modules.payments import usdt as usdt_svc
@@ -447,7 +447,8 @@ async def create_order(
         )
     shop = await tenant_settings(db, buyer.tenant_id)
     if fee_permille is None:
-        cfg = entry_cfg(shop)
+        # priced with the first channel the product allows (ADR-063); a cart passes its own rate
+        cfg = entry_cfg(shop, await paychannels.for_products(db, buyer.tenant_id, [product_id]))
         if not cfg.enabled:
             raise Unavailable("Payment channel is not available")
         fee_permille = cfg.permille
@@ -762,11 +763,15 @@ async def attach_service(db: AsyncSession, user: User, views: list[dict[str, Any
         v["service"] = found.get(uuid.UUID(v["id"]))
 
 
-async def check_channel(db: AsyncSession, tenant_id: uuid.UUID, channel: str) -> int:
-    """The channel's current surcharge permille; 503 when it is switched off."""
+async def check_channel(
+    db: AsyncSession, tenant_id: uuid.UUID, channel: str, allow: frozenset[str] | None
+) -> int:
+    """The channel's current surcharge permille; 503 when it is switched off, 422 when the
+    item(s) being paid do not allow it (``allow``, ADR-063)."""
     cfg = channel_cfg(await tenant_settings(db, tenant_id), channel)
     if not cfg.enabled:
         raise Unavailable("Payment channel is not available")
+    paychannels.require(channel, allow)
     return cfg.permille
 
 
@@ -807,7 +812,8 @@ async def pay_url(
         raise Unavailable("Payment channel not configured")
     if not usdt and not await gateways.configured(db, res, user.tenant_id):
         raise Unavailable("Payment channel not configured")
-    permille = await check_channel(db, order.tenant_id, channel)
+    allow = await paychannels.for_products(db, order.tenant_id, [order.product_id])
+    permille = await check_channel(db, order.tenant_id, channel, allow)
     if await db.scalar(select(Payment.id).where(Payment.order_id == order.id)):
         raise InvalidState("A payment was already received for this order")
     msg = None

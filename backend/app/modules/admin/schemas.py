@@ -9,6 +9,7 @@ from pydantic import BaseModel, ConfigDict, Field, field_validator
 
 from app.core.i18n import SUPPORTED as SUPPORTED_LANGS
 from app.modules.inventory.service import end_of_day
+from app.modules.payments.channels import LABELS as CHANNEL_LABELS
 
 _FILE_URL = re.compile(
     r"^/api/v1/files/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$"
@@ -91,6 +92,17 @@ def _format(value: str | None) -> str | None:
     return v or None
 
 
+def _pay_channels(value: list[str] | None) -> list[str] | None:
+    """Payment channels a product may be paid with (ADR-063): known ids, de-duplicated, in the
+    channels' display order; ``[]`` / ``None`` = every channel the shop has switched on."""
+    if not value:
+        return None
+    unknown = set(value) - set(CHANNEL_LABELS)
+    if unknown:
+        raise ValueError("pay_channels: unknown payment channel")
+    return [cid for cid in CHANNEL_LABELS if cid in set(value)]
+
+
 def _format_i18n(value: dict[str, str] | None) -> dict[str, str] | None:
     """Delivery labels per locale (ADR-061), each checked like ``delivery_format``; empty entries
     are dropped, so ``{}`` clears the map."""
@@ -165,6 +177,7 @@ class ProductIn(BaseModel):
     delivery_format: str | None = None
     delivery_format_i18n: dict[str, str] = Field(default_factory=dict)
     delivery_separator: str = "----"
+    pay_channels: list[str] | None = Field(None, max_length=32)  # None = every enabled channel
     redeem_url: str | None = None
     usage_i18n: dict[str, str] = Field(default_factory=dict)
     after_sales_hours: int | None = Field(None, ge=0, le=8760)
@@ -194,6 +207,11 @@ class ProductIn(BaseModel):
     @classmethod
     def _dfi(cls, v: dict[str, str]) -> dict[str, str]:
         return _format_i18n(v) or {}
+
+    @field_validator("pay_channels")
+    @classmethod
+    def _pc(cls, v: list[str] | None) -> list[str] | None:
+        return _pay_channels(v)
 
     @field_validator("delivery_separator")
     @classmethod
@@ -295,6 +313,7 @@ class ProductPatch(BaseModel):
     status: Literal["active", "draft"] | None = None
     delivery_format: str | None = None
     delivery_format_i18n: dict[str, str] | None = None  # {} clears it
+    pay_channels: list[str] | None = Field(None, max_length=32)  # null / [] = every channel
     delivery_separator: str | None = None
     redeem_url: str | None = None
     usage_i18n: dict[str, str] | None = None
@@ -323,6 +342,11 @@ class ProductPatch(BaseModel):
     @classmethod
     def _dfi(cls, v: dict[str, str] | None) -> dict[str, str] | None:
         return _format_i18n(v)
+
+    @field_validator("pay_channels")
+    @classmethod
+    def _pc(cls, v: list[str] | None) -> list[str] | None:
+        return _pay_channels(v)
 
     @field_validator("delivery_separator")
     @classmethod

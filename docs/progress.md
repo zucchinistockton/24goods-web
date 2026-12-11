@@ -6,6 +6,14 @@ Update this file in every PR. Phases are defined in [review-v2.md §8](review-v2
 
 **Hand-off 2026-11-18 (after PR #49; the owner's order #29 → #30 → #31 is done on the demo). START HERE.**
 
+- **2026-12-11 Batch 3 PR9: payment channels per product (`feat/product-pay-channels`, issue #132 §1, ADR-063,
+  migration 0046).** `products.pay_channels` (`NULL` = every enabled channel) narrows a product to some channels, e.g.
+  USDT only for high-value items. Orders are priced with the first allowed channel. Carts use the channels every
+  line allows (none in common: 422 `channel_conflict_in_cart`). Each pay path and the payment challenge refuse
+  other channels (422 `channel_not_allowed`) before anything is re-priced or reserved. `channel_totals` lists only
+  allowed channels, so the storefront picker, buy sheet and cart offer just those. The console has a
+  "Payment methods" multi-select. Not built (owner plan): per-variant lists, amount caps and fee overrides.
+  **Next:** a security-reviewer / payment-auditor pass and an owner review (payment path).
 - **2026-12-11 Batch 4 PR10: anti-scam notice with every payment QR (`feat/pay-scam-notice`, issue #133 §5,
   ADR-064, frontend only).** The Alipay and USDT pay pages show "pay only for your own order" with the order
   number, the amount and a scam warning, in the same card directly above the QR. The QR image itself is unchanged.

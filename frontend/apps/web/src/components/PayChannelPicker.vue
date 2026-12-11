@@ -1,23 +1,30 @@
 <script setup lang="ts">
+import { computed } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { isUsdtChannel } from '@24goods/shared'
 import { useSiteStore } from '../stores/site'
 
 /**
- * Payment method / USDT network picker. Shown only when more than one channel is enabled
- * (GET /site/payment-channels). The pick only chooses which channel the server is asked to
- * open: price, fee and amount are always the server's.
+ * Payment method / USDT network picker. Shown only when more than one channel can be used
+ * (GET /site/payment-channels, narrowed to the item's channels: `site.restrict`, ADR-063). The
+ * pick only chooses which channel the server is asked to open: price, fee and amount are always
+ * the server's.
  */
 const { t } = useI18n()
 const site = useSiteStore()
 void site.loadChannels()
+const only = computed(() => (site.offered ?? []).map((c) => c.label).join(' / '))
 </script>
 
 <template>
-  <div v-if="site.channels && site.channels.length > 1" class="pcp" role="radiogroup" :aria-label="t('pay.method')">
+  <p v-if="site.restricted && site.offered?.length" class="muted small only" role="note">
+    {{ t('pay.onlyThese', { methods: only }) }}
+  </p>
+  <p v-else-if="site.restricted" class="only warn small" role="alert">{{ t('pay.noneCommon') }}</p>
+  <div v-if="site.offered && site.offered.length > 1" class="pcp" role="radiogroup" :aria-label="t('pay.method')">
     <div class="muted small">{{ t('pay.method') }}</div>
     <button
-      v-for="c in site.channels"
+      v-for="c in site.offered"
       :key="c.id"
       type="button"
       class="opt"
@@ -37,6 +44,12 @@ void site.loadChannels()
 </template>
 
 <style scoped>
+.only {
+  margin: 8px 0 0;
+}
+.warn {
+  color: var(--c-danger);
+}
 .pcp {
   display: flex;
   flex-direction: column;

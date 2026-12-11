@@ -27,6 +27,8 @@ export const API_ERROR_CODES = [
   'fee_channel_mismatch',
   'too_many_unpaid',
   'channel_unavailable',
+  'channel_not_allowed',
+  'channel_conflict_in_cart',
   'channel_unreachable',
   'payment_pending_check',
   'buyer_input_too_long',

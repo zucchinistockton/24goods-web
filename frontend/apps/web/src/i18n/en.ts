@@ -746,6 +746,8 @@ export default {
       order: 'Order {no} · {amount}',
       body: 'Did someone else send you this code or link (a "refund", a part-time job, a friend or seller asking you to pay)? Stop: it is a scam. {store} never asks you to pay for anyone else.',
     },
+    onlyThese: 'This item can only be paid with: {methods}',
+    noneCommon: 'No payment method can be used for all of these items. Check them out separately or contact support.',
     rate: 'Fee {rate}',
     usdtTitle: 'Pay with USDT',
     network: 'Network',

@@ -53,6 +53,8 @@ class Product(Base):
     manual_stock: Mapped[int | None] = mapped_column(Integer)
     # pre-order window (U10): {"min_days", "max_days", "ends_at", "note"}; NULL = not a pre-order
     preorder: Mapped[dict[str, Any] | None] = mapped_column(JSONB(none_as_null=True))
+    # payment channels this product may be paid with (ADR-063); NULL = every enabled channel
+    pay_channels: Mapped[list[str] | None] = mapped_column(ARRAY(Text))
     created_by: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("users.id"))
     created_at: Mapped[datetime] = created_at()
     updated_at: Mapped[datetime] = updated_at()
