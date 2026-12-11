@@ -23,6 +23,7 @@ import type { AdminProductInputV3, CardImportResultV3 } from '../api-v3'
 import { BUYER_INPUT_DEFAULT, type BuyerInputForm } from '../api-v4'
 import type { AdminProductV5 as AdminProduct, ProductPrefill } from '../api-v5'
 import { marginMinor, marginPct, minorToYuan, yuanToMinor } from '../lib/money'
+import BuyerPriceCalc from './BuyerPriceCalc.vue'
 import MarkdownEditor from './MarkdownEditor.vue'
 import ProductVariants from './ProductVariants.vue'
 import SmsSettingsDialog from './SmsSettingsDialog.vue'
@@ -482,6 +483,7 @@ async function removeImage(url: string) {
       <div class="grid">
         <el-form-item :label="`${t('products.form.price')} (${form.currency})`" :error="errors.price" required>
           <el-input v-model="form.price" inputmode="decimal" placeholder="19.90" />
+          <BuyerPriceCalc :currency="form.currency" @use="(v: string) => (form.price = v)" />
         </el-form-item>
         <el-form-item :label="`${t('products.form.floorPrice')} (${form.currency})`" :error="errors.floor_price" required>
           <el-input v-model="form.floor_price" inputmode="decimal" placeholder="15.00" />

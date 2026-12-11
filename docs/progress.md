@@ -6,6 +6,13 @@ Update this file in every PR. Phases are defined in [review-v2.md §8](review-v2
 
 **Hand-off 2026-11-18 (after PR #49; the owner's order #29 → #30 → #31 is done on the demo). START HERE.**
 
+- **2026-12-11 Batch 3 PR8: buyer-price calculator in the console (`feat/buyer-price-calculator`, issue #132 §3,
+  ADR-062).** Product and variant editors get "Price from what the buyer pays…": a target total and an enabled
+  channel give the largest list price whose total does not exceed it (exact or not, nearest totals, the same price
+  via the other channels); "use" fills the price field. Helper `buyerPriceFit` / `pricePoint` in `packages/shared`
+  (the storefront's `lineFee`); channels from `GET /site/payment-channels`. No API change. Parity vectors (brute
+  force, incl. `fee_round_whole` gaps) checked by vitest and by pytest against the server's `split_amount`.
+  **Next:** PR9 per-product allowed channels + per-channel amount caps.
 - **2026-12-11 Batch 2 PR7: delivery labels per language (`feat/delivery-labels-i18n`, issue #131 §4, ADR-061,
   migration 0045).** `products.delivery_format_i18n` (`{en?, zh-CN?}`); the product view's `delivery_format` and the
   order's `delivery_info.format_labels` use the buyer's language, else the old `delivery_format`. Create / patch

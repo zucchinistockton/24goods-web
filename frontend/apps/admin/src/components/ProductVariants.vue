@@ -11,6 +11,7 @@ import {
 } from '@24goods/shared'
 import { api } from '../api'
 import { confirmBox, toastError, toastOk } from '../ui'
+import BuyerPriceCalc from './BuyerPriceCalc.vue'
 import VariantGenerator from './VariantGenerator.vue'
 
 /**
@@ -225,6 +226,7 @@ const termsText = (v: AdminVariant): string => {
         <div class="grid">
           <el-form-item :label="`${t('products.form.price')} (${currency})`" :error="errors.price" required>
             <el-input v-model="form.price" inputmode="decimal" placeholder="19.90" />
+            <BuyerPriceCalc :currency="currency" @use="(v: string) => (form.price = v)" />
           </el-form-item>
           <el-form-item :label="`${t('products.form.floorPrice')} (${currency})`" :error="errors.floor">
             <el-input v-model="form.floor_price" inputmode="decimal" placeholder="15.00" />
