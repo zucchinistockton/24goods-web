@@ -156,6 +156,14 @@ const zhCN: WebMessages = {
     pin: '置顶',
     unpin: '取消置顶',
   },
+  contacts: {
+    title: '其他联系方式',
+    stuckTitle: '需要更快处理？',
+    copy: '复制',
+    copied: '已复制',
+    copyFailed: '复制失败，请手动选择文本',
+    open: '打开',
+  },
   orders: {
     title: '我的订单',
     empty: '还没有订单',

@@ -20,6 +20,7 @@ import { api } from '../api'
 import BuySheet from '../components/BuySheet.vue'
 import ChatComposer from '../components/ChatComposer.vue'
 import ChatDelivery from '../components/ChatDelivery.vue'
+import ContactChannels from '../components/ContactChannels.vue'
 import CredentialsSheet from '../components/CredentialsSheet.vue'
 import PowStatus from '../components/PowStatus.vue'
 import { allowedOf, channelId } from '../lib/orderActions'
@@ -141,6 +142,12 @@ const offlineText = computed(() => {
 })
 const welcome = computed(() => site.site?.support?.welcome?.trim() || t('cs.welcomeDefault'))
 const quick = computed(() => (site.site?.support?.quick_questions ?? []).filter((q) => q.trim()).slice(0, 6))
+// pre-sales fallback channels (owner 2026-12-11): shown with the welcome bubble, i.e. before the
+// buyer has asked anything, and only while the shop has the pre-sales use switched on
+const presalesContacts = computed(() => {
+  const c = site.site?.contacts
+  return c?.presales ? c.items : []
+})
 const welcomeAvatar = computed(() =>
   resolveAvatar({ preset: conv.value?.assigned_agent?.avatar_preset, seed: conv.value?.assigned_agent?.id ?? 'support' }),
 )
@@ -456,6 +463,7 @@ function deliveredOrderId(it: { kind: string; message?: { type: string; payload:
               <button type="button" class="chip" @click="chip('order')">{{ t('chat.chips.order') }}</button>
               <button type="button" class="chip" @click="chip('delivery')">{{ t('chat.chips.delivery') }}</button>
             </div>
+            <ContactChannels v-if="presalesContacts.length" class="welcome-contacts" :items="presalesContacts" :note="site.site?.contacts?.note" />
           </div>
         </div>
       </template>
@@ -639,6 +647,11 @@ function deliveredOrderId(it: { kind: string; message?: { type: string; payload:
 }
 .welcome {
   margin-top: 8px;
+}
+/* fallback channels sit under the welcome bubble, inside the bubble column */
+.welcome-contacts {
+  margin-top: 8px;
+  border: 1px solid var(--c-line);
 }
 .chips {
   display: flex;

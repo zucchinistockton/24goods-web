@@ -157,6 +157,21 @@ export interface ZpayStatus {
   configured: boolean
   pid_last4?: string | null
 }
+/** Fallback contact channels (owner 2026-12-11): other platforms a buyer can reach the shop on. */
+export const CONTACT_KINDS = ['telegram', 'whatsapp', 'wechat', 'qq', 'line', 'email', 'discord', 'phone', 'other'] as const
+export type ContactKind = (typeof CONTACT_KINDS)[number]
+export interface ContactItemCfg {
+  kind: ContactKind
+  label: string
+  value: string
+  url: string
+}
+export interface ContactsCfg {
+  presales_enabled: boolean
+  on_failure_enabled: boolean
+  note_i18n: Partial<I18nText>
+  items: ContactItemCfg[]
+}
 export interface SiteSections {
   general: GeneralCfg
   legal: LegalCfg
@@ -170,6 +185,7 @@ export interface SiteSections {
   resellers: ResellersCfg
   audit: AuditCfg
   seo: SeoCfg
+  contacts: ContactsCfg
 }
 export type AdminSiteV5 = AdminSiteV4 &
   Partial<SiteSections> & {

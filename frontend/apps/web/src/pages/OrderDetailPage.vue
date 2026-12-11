@@ -29,6 +29,7 @@ import { api } from '../api'
 import AfterSalesSheet from '../components/AfterSalesSheet.vue'
 import AfterSalesStatus from '../components/AfterSalesStatus.vue'
 import BuyerInputSheet from '../components/BuyerInputSheet.vue'
+import ContactChannels from '../components/ContactChannels.vue'
 import FeeLines from '../components/FeeLines.vue'
 import PreorderBadge from '../components/PreorderBadge.vue'
 import ManualPromise from '../components/ManualPromise.vue'
@@ -153,6 +154,14 @@ const stepIndex = computed(() => {
     default:
       return -1
   }
+})
+/**
+ * Owner 2026-12-11: an order stuck in review used to leave the buyer with one channel (this
+ * thread). The shop can publish other platforms; the server posts them into the chat as well.
+ */
+const failureContacts = computed(() => {
+  const c = site.site?.contacts
+  return c?.on_failure && order.value?.status === 'manual_review' ? c.items : []
 })
 const countdown = computed(() =>
   order.value?.status === 'pending_payment' && order.value.expires_at ? formatCountdown(order.value.expires_at, now.value) : null,
@@ -425,6 +434,15 @@ function gotCode() {
         <div v-if="countdown" class="status-sub">{{ t('order.payWithin', { time: countdown }) }}</div>
         <div v-else-if="hint" class="status-sub">{{ hint }}</div>
       </section>
+
+      <!-- placement failed / under review: the thread is not the buyer's only channel any more -->
+      <ContactChannels
+        v-if="failureContacts.length"
+        class="section card"
+        :items="failureContacts"
+        :note="site.site?.contacts?.note"
+        :title="t('contacts.stuckTitle')"
+      />
 
       <section v-if="canExpedite" class="section card pad expedite">
         <van-button block round plain type="primary" :loading="expediting" @click="expedite">{{ t('order.expedite.button') }}</van-button>

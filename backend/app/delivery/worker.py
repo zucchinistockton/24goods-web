@@ -46,6 +46,7 @@ from app.modules.common.sitedefaults import (
     order_terms,
 )
 from app.modules.common.views import after_sales_view, message_view
+from app.modules.content import contacts
 from app.modules.orders.events import add_event, snapshot
 from app.modules.realtime.publish import publish_after_sales, publish_message, publish_order
 
@@ -72,6 +73,45 @@ class JobResult:
     messages: list[Message] = field(default_factory=list)
     cards: list[Message] = field(default_factory=list)  # order_card messages to re-publish
     ticket: AfterSales | None = None
+
+
+async def _contact_fallback(db: AsyncSession, order: Order) -> Message | None:
+    """Owner 2026-12-11: when an order's placement fails, tell the buyer the other platforms they
+    can reach us on — until now the thread they are waiting in was the only channel. Off unless
+    the owner enabled it and configured at least one channel; the text is in the buyer's language
+    because a system message is stored as text.
+
+    No `chat.system.contact_channels` key exists in the client on purpose: adding one would hide
+    this text behind a generic line.
+    """
+    if order.conversation_id is None:
+        return None
+    already = await db.scalar(
+        select(Message.id)
+        .where(
+            Message.conversation_id == order.conversation_id,
+            Message.tenant_id == order.tenant_id,
+            Message.payload["event"].astext == "contact_channels",
+            Message.payload["order_id"].astext == str(order.id),
+        )
+        .limit(1)
+    )
+    if already is not None:
+        return None  # once per order: a retried job fails the same way, do not repeat the list
+    # Tenant has no tenant_id: a primary-key lookup is the scoped lookup
+    tenant = await db.get(Tenant, order.tenant_id)  # nosemgrep: tenant-scoped-get
+    lang = await db.scalar(select(User.locale).where(User.id == order.buyer_id))
+    text = contacts.failure_text(tenant.settings if tenant else None, lang or "en")
+    if not text:
+        return None
+    return await post_system(
+        db,
+        tenant_id=order.tenant_id,
+        conversation_id=order.conversation_id,
+        event="contact_channels",
+        text=text,
+        order_id=str(order.id),
+    )
 
 
 def _variant(order: Order) -> tuple:  # type: ignore[type-arg]
@@ -215,6 +255,9 @@ async def _deliver_cards(
         order_id=str(order.id),
     )
     result.messages = [msg] if msg else []
+    if event == "manual_review":  # out of stock: offer the other channels (owner 2026-12-11)
+        fallback = await _contact_fallback(db, order)
+        result.messages += [fallback] if fallback else []
     result.cards = await order_card_messages(db, order.conversation_id, order.id)
     return result
 
@@ -353,6 +396,9 @@ async def handle_procure_failed(db: AsyncSession, payload: dict) -> JobResult:
     )
     result = JobResult(order)
     result.messages = [msg] if msg else []
+    # the placement itself failed: this is exactly the case the owner asked us to cover
+    fallback = await _contact_fallback(db, order)
+    result.messages += [fallback] if fallback else []
     result.cards = await order_card_messages(db, order.conversation_id, order.id)
     return result
 

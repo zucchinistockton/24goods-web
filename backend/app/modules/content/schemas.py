@@ -7,6 +7,7 @@ from pydantic import BaseModel, ConfigDict, Field, field_validator, model_valida
 
 from app.modules.content.schemas_v5 import (
     AuditIn,
+    ContactsIn,
     DefaultsIn,
     DeliveryIn,
     EmailIn,
@@ -213,6 +214,7 @@ class SiteIn(BaseModel):
     resellers: ResellersIn | None = None
     audit: AuditIn | None = None
     seo: SeoIn | None = None
+    contacts: ContactsIn | None = None
     announcement: AnnouncementIn | None = None
     payments: PaymentsIn | None = None
     support: SupportIn | None = None

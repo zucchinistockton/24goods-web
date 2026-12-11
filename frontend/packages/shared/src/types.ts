@@ -658,6 +658,27 @@ export interface SiteInfo {
   email_verify_on_register?: boolean
   /** v11 W2: admin defaults for buyer chat alerts; the buyer's own choice (localStorage) wins. */
   notify_defaults?: { buyer?: { sound?: boolean; desktop?: boolean } }
+  /** Other platforms to reach us on (owner 2026-12-11); `items` is empty while both uses are off. */
+  contacts?: ContactChannels | null
+}
+export interface ContactChannel {
+  kind: 'telegram' | 'whatsapp' | 'wechat' | 'qq' | 'line' | 'email' | 'discord' | 'phone' | 'other'
+  /** admin label, or '' when the shop left it to the kind */
+  label: string
+  /** the handle (@name, address, number); may be '' when only a link is set */
+  value: string
+  /** https:// link, or '' */
+  url: string
+  /** label if set, else the localized name of the kind — ready to display */
+  name: string
+}
+export interface ContactChannels {
+  /** show them before a sale (chat welcome) */
+  presales: boolean
+  /** show them on an order whose placement failed; the server also posts them into the thread */
+  on_failure: boolean
+  note: string
+  items: ContactChannel[]
 }
 export interface SiteFeatures {
   registration: boolean

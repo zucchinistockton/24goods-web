@@ -33,6 +33,20 @@ Update this file in every PR. Phases are defined in [review-v2.md §8](review-v2
   at 158 CNY routed to JP (owner 2026-12-11); every GPT plan we sell needs a zzshu standby, which
   ADR-069 makes an operational requirement rather than a nice-to-have.
 
+- **2026-12-11 Fallback contact channels (`feat/contact-channels`, owner request).** The Kesiv
+  thread was the buyer's only channel, which is thin when an order's placement fails. New settings
+  section `contacts` (admin only): up to 8 channels (`kind` = telegram / whatsapp / wechat / qq /
+  line / email / discord / phone / other, optional label, a handle and/or an `https://` link) plus
+  two independent switches — `presales_enabled` (shown in the chat with the welcome bubble) and
+  `on_failure_enabled` (the delivery worker posts the list into the thread, and the order page
+  shows it, when an order goes to `manual_review` because delivery or the upstream purchase
+  failed — once per order). `GET /site` withholds `note` and `items` entirely while both switches
+  are off, so turning the feature off removes the data from the public payload. The URL is
+  https-only in both the schema and the normalizer (it becomes a link in a buyer's browser) and the
+  chat message is composed server-side in the buyer's language, because a system message carries
+  plain text; there is deliberately **no** `chat.system.contact_channels` i18n key — a key would
+  replace the list with a generic line. Admin: a new "Contact channels" settings tab.
+
 - **2026-12-11 "Pin to top" in the chat lists (`feat/conversation-pins`, owner request).** An
   automatic order notification bumps `conversations.updated_at`, so the thread that mattered (a
   CS case, an after-sales thread, a buyer being followed up) slid down a list ordered by activity.
