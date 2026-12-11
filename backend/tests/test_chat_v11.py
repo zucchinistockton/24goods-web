@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 from datetime import datetime, timedelta, timezone
 
+import pytest
 from sqlalchemy import text
 
 from app.modules.realtime.hub import RealtimeHub
@@ -97,7 +98,19 @@ async def test_edit_rules(env):
         )
 
 
-async def test_typing_authz_rate_limit_and_event(env):
+@pytest.fixture
+def pinned_limiter_clock(monkeypatch):
+    """The typing limit is a fixed 3 s window (``rl:{name}:{ident}:{now // 3}``): two requests that
+    straddle a window edge both pass. Freeze the limiter clock so the second one always lands in
+    the same window as the first."""
+    import types
+
+    from app.core import ratelimit
+
+    monkeypatch.setattr(ratelimit, "time", types.SimpleNamespace(time=lambda: 1_800_000_031.0))
+
+
+async def test_typing_authz_rate_limit_and_event(env, pinned_limiter_clock):
     buyer, user = await env.login("buyer")
     agent, _ = await env.login("agent")
     conv = await open_conversation(buyer)
