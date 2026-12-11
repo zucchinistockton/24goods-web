@@ -465,6 +465,30 @@ export interface AdminUserRow {
   created_at: string
   last_login_at: string | null
 }
+/** ADR-065: inbox buyer-risk panel. `ip` is the full address for admins only (masked otherwise). */
+export interface BuyerRisk {
+  user: {
+    id: string
+    display_name: string
+    is_instant: boolean
+    email_verified: boolean
+    created_at: string
+    last_login_at: string | null
+    status: 'active' | 'suspended'
+    suspended_until: string | null
+  }
+  orders: {
+    paid: number
+    pending: number
+    unpaid_closed: number
+    manual_review: number
+    refunded: number
+    paid_minor: Record<string, number>
+  }
+  window_days: number
+  addresses: { ip: string | null; masked: string; last_seen: string; events: number; other_accounts: number; blocked: boolean }[]
+  user_agent: string | null
+}
 export interface BlockedIp {
   id: string
   cidr: string
@@ -504,6 +528,8 @@ export function createAdminV5Api(c: ApiClient) {
       suspend: (id: string, b: { reason: string; until?: string | null }) =>
         c.post<AdminUserRow>(`/admin/users/${seg(id)}/suspend`, b.until ? b : { reason: b.reason }),
       unsuspend: (id: string) => c.post<AdminUserRow>(`/admin/users/${seg(id)}/unsuspend`),
+      /** ADR-065: account, orders and recent addresses of a buyer (staff; full addresses admin-only). */
+      risk: (id: string) => c.get<BuyerRisk>(`/admin/users/${seg(id)}/risk`),
       /** Admin only: remove a user's two-factor login (their sessions end). */
       resetTwoFactor: (id: string) =>
         c.post<{ id: string; two_factor: false; removed: boolean }>(`/admin/users/${seg(id)}/2fa/reset`),

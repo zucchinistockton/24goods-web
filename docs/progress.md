@@ -6,6 +6,12 @@ Update this file in every PR. Phases are defined in [review-v2.md §8](review-v2
 
 **Hand-off 2026-11-18 (after PR #49; the owner's order #29 → #30 → #31 is done on the demo). START HERE.**
 
+- **2026-12-11 Batch 4 PR11: buyer-risk panel in the staff inbox (`feat/inbox-buyer-risk`, issue #133 §6, ADR-065).**
+  `GET /admin/users/{id}/risk` returns, from stored data only: the account facts, the buyer's order counts (paid,
+  awaiting payment, expired / cancelled unpaid, held, refunded, paid total), up to 5 addresses from the last 30 days
+  with "other buyers on this address" and blocked flags, and the latest user agent. Full addresses are
+  admin-only; other staff see them masked. The inbox side panel shows this with Suspend (staff) and Block (admins)
+  presets. Not built: country / VPN intelligence, fingerprints, auto-bans.
 - **2026-12-11 Batch 3 PR8: buyer-price calculator in the console (`feat/buyer-price-calculator`, issue #132 §3,
   ADR-062).** Product and variant editors get "Price from what the buyer pays…": a target total and an enabled
   channel give the largest list price whose total does not exceed it (exact or not, nearest totals, the same price

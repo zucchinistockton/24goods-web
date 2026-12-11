@@ -20,6 +20,7 @@ from app.core.resources import Resources
 from app.core.settings_v5 import ip_in_nets
 from app.core.suspend import is_suspended
 from app.models import BlockedIP, User
+from app.modules.admin import buyer_risk as buyer_risk_svc
 from app.modules.auth import twofactor
 from app.modules.catalog.service import escape_like
 from app.modules.common.views import iso
@@ -123,6 +124,19 @@ async def _target(db: AsyncSession, staff: User, user_id: uuid.UUID) -> User:
     if staff.role != "admin" and user.role != "buyer":
         raise Forbidden("Agents can only suspend buyers")
     return user
+
+
+@router.get("/users/{user_id}/risk")
+async def buyer_risk(
+    user_id: uuid.UUID,
+    staff: User = Depends(require_staff),
+    db: AsyncSession = Depends(get_db),
+) -> dict:
+    """Inbox buyer-risk panel (ADR-065): account, orders and the buyer's recent addresses (full
+    addresses for admins only, masked for other staff)."""
+    return await buyer_risk_svc.profile(
+        db, staff.tenant_id, user_id, full_ips=staff.role == "admin"
+    )
 
 
 @router.post("/users/{user_id}/suspend")
