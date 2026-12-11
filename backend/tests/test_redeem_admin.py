@@ -213,14 +213,28 @@ async def test_failures_are_logged_with_a_coarse_reason(env, stack):
     assert invalid["code_head"] is None  # a malformed input is not recorded, not even masked
 
 
-async def test_the_log_budget_bounds_failure_rows_per_client(env, stack):
+@pytest.fixture
+def pinned_budget_clock(monkeypatch):
+    """The log budget is a fixed 60 s window (``ratelimit.hit``): pin the clock it reads to
+    mid-window so a minute boundary cannot split the requests over two budgets (flaked once in
+    CI with 39 rows instead of 30)."""
+    import types
+
+    from app.core import ratelimit
+
+    monkeypatch.setattr(ratelimit, "time", types.SimpleNamespace(time=lambda: 1_800_000_030.0))
+
+
+async def test_the_log_budget_bounds_failure_rows_per_client(env, stack, pinned_budget_clock):
     rig = stack
     for _ in range(40):
         await rig.post("preview", {"code": "x"})
     assert len(await _rows(env)) == 30  # 30 non-ok rows a minute per client class
 
 
-async def test_the_log_budget_is_per_network_and_the_tenant_has_a_ceiling(env, stack, monkeypatch):
+async def test_the_log_budget_is_per_network_and_the_tenant_has_a_ceiling(
+    env, stack, monkeypatch, pinned_budget_clock
+):
     import httpx
 
     from app.procurement import redeem as rd
