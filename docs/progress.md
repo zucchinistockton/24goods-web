@@ -6,6 +6,24 @@ Update this file in every PR. Phases are defined in [review-v2.md §8](review-v2
 
 **Hand-off 2026-11-18 (after PR #49; the owner's order #29 → #30 → #31 is done on the demo). START HERE.**
 
+- **2026-12-11 Batches 2-4 deployed to production (`71b699e`: #142 / #143 half-price for guests + zzshu fallback and
+  shadow, #144 delivery labels per language, #145 buyer-price calculator, #148 payment channels per product, #147
+  anti-scam notice, #149 inbox buyer-risk panel; test fixes #141 / #146) (`docs/batch24-closeout`).** Owner decisions:
+  images from CI artifacts again (the GHCR token is still refused) and the human-review sign-off for #148. Demo first
+  (`c3557b0`, then `71b699e`, a backup before each): DB 0044 -> 0045 -> 0046, all services healthy, the E2E smoke
+  passed up to registration (the demo's `email_verify_on_register`), spot checks: risk panel (admin full address,
+  agent masked, buyer 403, staff account 404), the scam notice in the web bundle, a product limited to Alipay showed
+  only Alipay in its order totals and refused USDT with 422 `channel_not_allowed` (restored afterwards). Production:
+  pre-checks (no open orders, payment attempts or checkouts; DB at 0044; 4.7 GB free), dump + config backup to the
+  dev box (SHA256SUMS), rollback tags `goods24-{api,web}:rollback-8583b06`, `pre-deploy` / `deployed` blocks in
+  `image-history.log`; images from CI run 48732321567's artifacts, identical on c4 by layers, config and labels;
+  migrate 0044 -> 0046 (0045 gave 10 of 19 products their bilingual labels; no product is limited to some channels
+  yet), then the app services only (Postgres / Redis / BEpusdt untouched). Smoke all PASS. One client got six 502s
+  in the 5 s while the api container restarted; no errors since. c4 disk 4.1 GB free (81 %). Issues #131-#133
+  commented, none closed (still open: the dual-supplier `upstream_direct` failure UX; fee overrides, per-variant
+  lists and amount caps; VPN / honeypot / velocity / staff-offline guards). **Next:** staff add English labels to
+  the 3 active products whose label is Chinese only; read the half-price shadow verdicts before touching the
+  ZovoCard rule; a new GHCR `read:packages` token on the dev box.
 - **2026-12-11 Batch 3 PR9: payment channels per product (`feat/product-pay-channels`, issue #132 §1, ADR-063,
   migration 0046).** `products.pay_channels` (`NULL` = every enabled channel) narrows a product to some channels, e.g.
   USDT only for high-value items. Orders are priced with the first allowed channel. Carts use the channels every
