@@ -6,6 +6,50 @@ Update this file in every PR. Phases are defined in [review-v2.md §8](review-v2
 
 **Hand-off 2026-11-18 (after PR #49; the owner's order #29 → #30 → #31 is done on the demo). START HERE.**
 
+- **2026-12-11 `aecb980` deployed to production (ADR-066 card freeze/hold + migration 0047, ADR-068
+  half-price source chain + the staff diagnostic).** Pre-deploy: fresh backup on c4
+  (`20261211T163038Z`, dump `pg_restore --list`-clean) copied to the dev box
+  (`/root/kesiv-backups/predeploy-20261211T163038Z/`, SHA256 equal on both sides); no order,
+  payment or procurement job in flight; no `deploy/` change since the running `71b699e`; demo
+  rehearsal of the same images first. Deploy: `run --rm migrate` took the DB 0046 → 0047
+  (`procurement_jobs.card_hold_until` + `ix_procurement_jobs_card_hold` present), rolling
+  `up -d --wait` to healthy, `smoke` all 15 checks green, `pre-deploy` / `deployed` /
+  `post-procurement` blocks in `/opt/kesiv/image-history.log`
+  (api `sha256:eecf55e6…`, web `sha256:7487110b…`).
+  **Found during the deploy:** `scripts/prod.sh deploy` never updated `procurement`. It is behind
+  compose profile `procurement` (like `bepusdt` behind `usdt`), and the script set no
+  `COMPOSE_PROFILES`, so the half-price chain went live in `api` while the process that actually
+  runs it kept serving `71b699e`. Recreated it by hand, and the script now sets
+  `COMPOSE_PROFILES=procurement,usdt` on every compose call (`docs/production.md` →
+  "Profile-gated services", with the per-container revision check to run after a deploy).
+- **2026-12-11 The half-price check verified in production with the owner's own session (ADR-068).**
+  One run of Procurement → Regions → "Half-price check (diagnostic)" against the live stack, for the
+  enabled `plus_half` / `EG` source, with the session the owner saved on the dev box (plan
+  `free`, session valid into 2027-03):
+
+  | source | status | reason / evidence |
+  | --- | --- | --- |
+  | zovocard | `unavailable` | `plan_not_quoted` — the vendor does not price `plus_half` for this region |
+  | zzshu | **`passed`** | promotion `plus-2-months-50-pct-off`, current plan `free` |
+  | chatgpt | **`passed`** | the account's own campaign list contains `plus` |
+
+  **Verdict `passed`** — the owner was right and the store was wrong: before ADR-068 the first row
+  alone (`ineligible/plan_not_quoted`) decided the check, which is every half-price row prod has
+  (`10:27`, `09:19` on 2026-12-10, plus one `unavailable/timeout_after_send`). The diagnostic stored
+  nothing: `half_price_checks` still holds those 3 rows, newest still `10:27`. The admin bundle on
+  c4 serves the panel (`half-checks/diagnose` in `/srv/admin/assets`). Session used once.
+  **Next:** one live half-price order end to end. A passing check is **not** a promise the vendor
+  will execute: the execution gate now only refuses account-level reasons, so ZovoCard can still
+  refuse `plus_half` at charge time, which fails over to zzshu (ADR-054).
+- **2026-12-11 `sec/caddy-compress` (#155 → `abacb38`): main CI unblocked.** Main for `ca0dc41` failed
+  "Build images + Trivy (web)" on `github.com/klauspost/compress` v1.20.1 inside `/usr/bin/caddy`
+  (CVE-2026-116591, HIGH, fixed 1.20.2) — the same Dockerfile had passed hours earlier on the PR, so
+  only the Trivy DB changed. The xcaddy stage gained a third `--replace` (pinned `v1.20.5`, the
+  current 1.20 patch) and asserts it in the existing `caddy build-info` check. Because that job
+  failed, the E2E smoke and both GHCR pushes were skipped, so `:main` was stuck at `aecb980` and
+  ADR-067 (the 2FA code helper, #154) could not be deployed.
+  **Next:** when main CI for `abacb38` publishes, deploy again (web carries ADR-067).
+
 - **2026-12-11 Round 2 PR3: the 2FA code of a delivered account, on the device (`feat/delivery-totp-helper`,
   owner round 2, ADR-067, frontend only).** A delivered field that is an authenticator secret (the owner's
   label, or a long base32 value in a multi-field card) gets "Get 2FA code": six digits computed in the page

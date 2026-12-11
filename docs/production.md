@@ -84,6 +84,21 @@ same images as artifacts (`image-api`, `image-web`, 3 days):
    `$DC up -d --pull never --wait --wait-timeout 300 api delivery procurement web`.
 5. `DEPLOY_NOTE='... CI artifacts of run <id>' scripts/prod.sh record-images deployed`, then `scripts/prod.sh smoke`.
 
+## Profile-gated services
+
+`procurement` (profile `procurement`) and `bepusdt` (profile `usdt`) are part of the
+production stack. `scripts/prod.sh` therefore sets `COMPOSE_PROFILES=procurement,usdt`
+(override with `PROD_COMPOSE_PROFILES`) on every compose call. Any compose command run by
+hand on c4 must do the same, or it will not see those containers: before this was fixed
+(2026-12-11, deploying `aecb980`) `deploy` recreated api/delivery/web only and left
+`procurement` on the previous image, which is where the supplier adapters and the half-price
+chain actually run. After any deploy, check the revision label of **all** app containers:
+
+```bash
+docker inspect $(docker ps -q) \
+  --format '{{.Name}} {{index .Config.Labels "org.opencontainers.image.revision"}}'
+```
+
 ## Rollback
 
 Migrations are forward-only; roll back only to an image whose schema is compatible (restore a backup otherwise).

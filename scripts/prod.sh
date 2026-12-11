@@ -39,7 +39,14 @@ SSH_OPTS=(-p "$PORT" -o StrictHostKeyChecking=accept-new -o ServerAliveInterval=
 # stdin passes through (used to pipe the GHCR token / tar streams)
 rsh() { sshpass -f "$SECRETS/c4_ssh_pw" ssh "${SSH_OPTS[@]}" "$RUSER@$HOST" "$@"; }
 rcp_from() { sshpass -f "$SECRETS/c4_ssh_pw" scp -P "$PORT" -o StrictHostKeyChecking=accept-new -o LogLevel=ERROR "$RUSER@$HOST:$1" "$2"; }
-DC="cd $RDEPLOY && docker compose -f docker-compose.yml -f docker-compose.prod.yml --env-file .env"
+# The production stack includes two profile-gated services: `procurement` (supplier adapters,
+# profile `procurement`) and `bepusdt` (USDT gateway, profile `usdt`). Without COMPOSE_PROFILES
+# compose does not see them, so `deploy` pulled and recreated api/delivery/web only and left
+# procurement running the PREVIOUS image (found 2026-12-11 deploying aecb980: the half-price
+# chain was live in api while procurement, which runs it, still ran 71b699e). It also made
+# `--remove-orphans` ambiguous for those containers.
+PROFILES="${PROD_COMPOSE_PROFILES:-procurement,usdt}"
+DC="cd $RDEPLOY && COMPOSE_PROFILES=$PROFILES docker compose -f docker-compose.yml -f docker-compose.prod.yml --env-file .env"
 
 ghcr_login() {
   [[ -r "$SECRETS/ghcr_token" ]] || die "missing $SECRETS/ghcr_token"
@@ -94,6 +101,7 @@ cmd_deploy() {
   ghcr_login
   # remember what ran before, for rollback (docs/production.md)
   record_images pre-deploy || c_warn "image history (pre-deploy) not written"
+  # procurement and delivery run the api image, so these two pulls cover all five services
   rsh "$DC pull --quiet api web"
   # Migrate FIRST, as a one-off with the new image, while the old release keeps serving: a failed
   # migration aborts here instead of after compose has already removed the running containers
