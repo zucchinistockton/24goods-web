@@ -6,6 +6,22 @@ Update this file in every PR. Phases are defined in [review-v2.md §8](review-v2
 
 **Hand-off 2026-11-18 (after PR #49; the owner's order #29 → #30 → #31 is done on the demo). START HERE.**
 
+- **2026-12-11 Batch 1 deployed to production (`8583b06`: #135 Redis ACL, #136 reconciler, #137 held-order exits,
+  #138 deploy history / log trim / disk alert) (`docs/batch1-closeout`).** Demo first (dev box, `/opt/24goods-demo`,
+  was `4fb8db2` / #78): backup, ACL runbook rehearsed (SET / MGET / DEL on `rl:proc:*` ok, other keys `NOPERM`),
+  DB migrated 0037 -> 0044, all services healthy on `8583b06`; the E2E smoke passed up to registration, which the
+  demo's own `email_verify_on_register` setting blocks (CI's E2E on the same images passed in full). Production:
+  pre-checks (no open orders / attempts, DB at head 0044), dump + config backup to the dev box (SHA256SUMS), rollback
+  tags `goods24-{api,web}:rollback-1d3325c`, `pre-deploy` / `deployed` blocks in `image-history.log`. The GHCR token
+  had expired, so (owner decision) the images came from CI run 48625861353's artifacts, verified identical on c4 by
+  layers + config and revision label (procedure in `docs/production.md`); app services only, Postgres / Redis /
+  BEpusdt untouched. Then the Redis ACL runbook (live check as `procurement` ok; two requests hit a 500
+  `BusyLoadingError` during the one-second AOF reload), the BEpusdt log trim (`task.log` 283.9 MB -> 5.2 MB), smoke
+  all PASS, no warnings since. BEpusdt was idle (it scans a chain only while a trade waits, plus 3 h). Issues
+  #129-#131 commented; none closed (pricing, X Layer RPC, encrypted backups, stale funding row and Batch 2 items
+  remain). Follow-ups here: docs say CI starts on push / PR again (since 2026-12-10), the artifact deploy fallback,
+  and `record-images` prefers the referenced repository's digest. **Next:** a new GHCR `read:packages` token on the
+  dev box; Batch 2 (half-price for instant buyers, zzshu fallback + shadow verdict, `delivery_format_i18n`).
 - **2026-12-11 picomatch audit exception re-reviewed and extended to 2027-01-16 (`sec/picomatch-review`, owner
   approved).** GHSA-fc5q-39xc-vjpf still has no patched release (`<= 4.0.7`, nothing after 4.0.7) and the latest
   vue-router (5.7.0) still depends on `picomatch ^4.0.7`, so neither an upgrade nor removing it is possible. Re-verified
