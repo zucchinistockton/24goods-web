@@ -80,9 +80,13 @@ same images as artifacts (`image-api`, `image-web`, 3 days):
 2. Pre-deploy backup and rollback tags as usual, `scripts/prod.sh record-images pre-deploy`.
 3. `docker save goods24-api:<sha> | ssh c4 docker load` (and web). Image ids differ between Docker's classic store
    (dev) and the containerd store (c4); compare `{{json .RootFS.Layers}}` + `.Config` on both sides instead.
-4. On c4: tag both as `ghcr.io/zucchinistockton/goods24-{api,web}:main`, `$DC run --rm --pull never migrate`,
+4. On c4: tag both as `ghcr.io/zucchinistockton/goods24-{api,web}:main` **and point `.env` at those
+   tags** (`cp -p .env .env.prev` first) — a loaded image has no registry digest, so the digests a
+   normal deploy pins cannot be used here. Then `$DC run --rm --pull never migrate` and
    `$DC up -d --pull never --wait --wait-timeout 300 api delivery procurement web`.
 5. `DEPLOY_NOTE='... CI artifacts of run <id>' scripts/prod.sh record-images deployed`, then `scripts/prod.sh smoke`.
+6. The next registry deploy pins digests again; until then `scripts/prod.sh verify` will warn that
+   `.env` points at a moving tag, which is expected on this path.
 
 ## Profile-gated services
 
@@ -99,15 +103,62 @@ docker inspect $(docker ps -q) \
   --format '{{.Name}} {{index .Config.Labels "org.opencontainers.image.revision"}}'
 ```
 
+…or `scripts/prod.sh verify`, which does that and more (next section).
+
+## One build per deploy
+
+A tag is a moving target. `:main` can change between the pull, the migration and the restart, and
+it can be **stale**: on 2026-12-11 a failed Trivy job left `:main` three commits behind `main`, so
+a deploy would have gone silently backwards. `scripts/prod.sh deploy [tag]` therefore:
+
+1. pulls the tag **by name** (`main`, or a 40-char `<sha>` — CI publishes both);
+2. resolves it to a content **digest** and reads the build revision from the image label;
+3. refuses the deploy when: api and web are different builds (one CI push failed); the image
+   carries no revision; the build is an **ancestor** of what production runs (a downgrade); or the
+   files c4 runs the stack from do not match that build;
+4. writes the two digests into `c4:/opt/kesiv/deploy/.env` (previous file kept as `.env.prev`), so
+   the migration, every service, and any later `up -d` anyone runs on the box act on that one
+   build;
+5. migrates, restarts, records the digests, and finally checks that **every** running container
+   built from our images reports that one revision — the deploy fails if not.
+
+Escape hatches, for when the refusal is wrong and you know why: `PROD_ALLOW_DOWNGRADE=1`,
+`PROD_ALLOW_FILE_DRIFT=1`, `PROD_IMAGE_TAG=<tag>`.
+
+The file check compares what the stack actually uses — both compose files plus every host path
+they bind-mount (today `Caddyfile.prod` and `postgres-init/`), derived from the compose files
+themselves so the list cannot go stale. `certs/` is skipped: it comes from `$SECRETS`, not git.
+Note that `deploy/Caddyfile` is **not** one of them: production mounts `Caddyfile.prod` over it,
+so the baked-in `Caddyfile` only matters for the demo/dev stack.
+
+`scripts/prod.sh verify [tag]` runs the read-only half of that (one build everywhere? pinned by
+digest? files in step? is the local tag newer than what runs?) and changes nothing.
+
 ## Rollback
 
 Migrations are forward-only; roll back only to an image whose schema is compatible (restore a backup otherwise).
 
-1. Find the previous digest: the last `deployed` block before the bad one in `/opt/kesiv/image-history.log` (one `repo@sha256:` per container), `docker image ls --digests ghcr.io/zucchinistockton/goods24-api` on c4, or the GitHub Actions run of the previous good commit.
-2. Pin it in `/opt/kesiv/deploy/.env` (login to GHCR first if the image is not local):
-   `API_IMAGE=ghcr.io/zucchinistockton/goods24-api@sha256:<digest>` and `WEB_IMAGE=ghcr.io/zucchinistockton/goods24-web@sha256:<digest>`.
-3. `docker compose -f docker-compose.yml -f docker-compose.prod.yml --env-file .env up -d --wait` (do NOT use `scripts/prod.sh deploy` while pinned: it pulls `api web`, which is fine for digests but remember to unpin).
-4. Unpin (set back to `:main`) after the fix is merged and deployed.
+**Fastest path — the deploy before this one:** `c4:/opt/kesiv/deploy/.env.prev` is the `.env` as it
+was before the last `scripts/prod.sh deploy`, so it still holds that build's digests:
+
+```bash
+cd /opt/kesiv/deploy && cp -p .env .env.failed && cp -p .env.prev .env
+COMPOSE_PROFILES=procurement,usdt docker compose -f docker-compose.yml -f docker-compose.prod.yml \
+  --env-file .env up -d --wait --wait-timeout 300
+```
+
+**Any other build:**
+
+1. Find the digest: the `deployed` block you want in `/opt/kesiv/image-history.log` (one
+   `repo@sha256:` per container), `docker image ls --digests ghcr.io/zucchinistockton/goods24-api`
+   on c4, or deploy that commit by tag instead: `scripts/prod.sh deploy <40-char sha>` (it refuses
+   a downgrade, so pass `PROD_ALLOW_DOWNGRADE=1` deliberately).
+2. Pin both in `/opt/kesiv/deploy/.env` (log in to GHCR first if the image is not local):
+   `API_IMAGE=ghcr.io/zucchinistockton/goods24-api@sha256:<digest>` and `WEB_IMAGE=…goods24-web@sha256:<digest>`.
+3. `COMPOSE_PROFILES=procurement,usdt docker compose -f docker-compose.yml -f docker-compose.prod.yml --env-file .env up -d --wait`
+   — without `COMPOSE_PROFILES` this leaves `procurement` and `bepusdt` on the bad build.
+4. Nothing to unpin: `.env` always holds digests now, and the next `deploy` replaces them.
+   Confirm with `scripts/prod.sh verify`.
 
 ## Disk space (issue #129)
 

@@ -6,6 +6,27 @@ Update this file in every PR. Phases are defined in [review-v2.md §8](review-v2
 
 **Hand-off 2026-11-18 (after PR #49; the owner's order #29 → #30 → #31 is done on the demo). START HERE.**
 
+- **2026-12-11 One build per deploy (`fix/deploy-one-build`, owner request after the procurement
+  drift).** `scripts/prod.sh deploy [tag]` no longer deploys "whatever `:main` means right now":
+  it pulls the tag by name, resolves it to a content **digest**, reads the build revision from the
+  image label, and pins both digests in `c4:.env` (previous file kept as `.env.prev`) before the
+  migration — so the migrate one-off, every service and any later `up -d` on the box act on one
+  build. It refuses to deploy when api and web are different builds (a half-published CI run),
+  when the image carries no revision, when the build is an **ancestor** of what runs (a downgrade:
+  exactly 2026-12-11, where a failed Trivy job left `:main` three commits behind `main`), or when
+  the files c4 runs the stack from do not match the build. After `up` it checks that every running
+  container built from our images reports that one revision, and fails if not. Escape hatches:
+  `PROD_ALLOW_DOWNGRADE=1`, `PROD_ALLOW_FILE_DRIFT=1`, `PROD_IMAGE_TAG`. A migration failure
+  restores `.env.prev`; an `up` failure keeps the new pins (a re-run is the idempotent fix) and
+  prints the rollback path. New read-only `scripts/prod.sh verify [tag]` reports the same checks
+  and changes nothing. The file check follows the compose files' own bind mounts
+  (`Caddyfile.prod`, `postgres-init/`), so the list cannot go stale — and note `deploy/Caddyfile`
+  is NOT among them: production mounts `Caddyfile.prod` over it. Validated against production:
+  `verify` green, digest resolution for both `:main` and `:<sha>` equals the running image id,
+  the downgrade guard fires for `aecb980` → `abacb38`, the `.env` rewrite keeps every other value
+  (including ones with `#`, `=`, `$`) and the file mode. **Next:** the write path (pin → migrate →
+  up) has not been exercised as a whole; the next real deploy is its first run.
+
 - **2026-12-11 `aecb980` deployed to production (ADR-066 card freeze/hold + migration 0047, ADR-068
   half-price source chain + the staff diagnostic).** Pre-deploy: fresh backup on c4
   (`20261211T163038Z`, dump `pg_restore --list`-clean) copied to the dev box
