@@ -1105,3 +1105,38 @@ fingerprints and auto-bans.
 **Consequences.** Staff see risk in context and act in two clicks. Blocks stay manual and audited, as before.
 Mobile and office networks share addresses, so "shared with other buyers" is a hint, not proof, and the block
 dialog says so. Rollback: frontend plus one read-only route.
+
+### ADR-066: A used dedicated card is frozen, then deleted after a hold (owner 2026-12-11)
+
+**Context.** ADR-054 deletes the dedicated card of a zzshu order the moment the order ends: the money goes back
+to the wallet and no live card is left behind. The owner asked not to delete so early. A deleted card cannot
+receive anything, so a refund the upstream vendor sends days later (a cancelled subscription, a chargeback, a
+goodwill refund) has nowhere to land, and staff lose the card that paid when they investigate an order. The
+console's read-only order check (`direct_order_state`) also ran the adapter's `query`, which finished the card
+behind the engine's back.
+
+**Decision.**
+- **Freeze, then delete.** When the order is over the adapter still refunds what is left to the wallet, then
+  **freezes** the card instead of deleting it: ZovoCard `POST /cards/freeze`, vmcardio `/v2/freezeCard`
+  (`status: CANCELLED`, the vendor's word for frozen). A frozen card refuses any charge, and a late refund still
+  lands on the card that paid. The vendor's minimum balance stays on it until the delete returns it.
+- **Hold.** Funding setting `zzshu_card_hold_days` (default **7**, range 0–90, 2FA-guarded like every funding
+  setting; `0` = delete at once, the ADR-054 behaviour). The engine records the day the card may go on the job
+  (`procurement_jobs.card_hold_until`, migration 0047) and `sweep_held_cards` (throttled,
+  `card_hold_sweep_interval_s`, 20 cards a pass) deletes the due ones. A delete the vendor does not confirm
+  keeps the hold, so the next pass tries the same card again.
+- **A refused freeze deletes.** A vendor that cannot freeze must not leave a live card: the call falls back to
+  today's delete and the job records no hold.
+- **Never on a create refusal.** A refusal before any order exists deletes the card at once: nothing can ever
+  refund to it.
+- **The console only reads.** `JobSpec.read_only` (set by `direct_order_state`) makes the adapter report the
+  vendor's state and touch neither the money nor the card.
+- **Timeline and audit.** `card_frozen` says what came back and when the card is deleted; the delete adds the
+  usual `card_swept` row with the rest. `procurement.zzshu_card` carries `frozen` and `hold_until`. A frozen
+  card is not "unswept": it is accounted for, so it raises no staff warning.
+
+**Consequences.** A late refund has somewhere to go, and staff can still see the card of a week-old order, at the
+cost of a card slot per order for the hold (vmcardio counts open cards: `vmcardio_reserve_slots` already keeps
+room, and the hold is a setting if slots run short). A frozen card is never picked as a funding card and never
+swept by ADR-049: both paths require `ACTIVE`. Rollback: set the hold to 0 (the engine deletes the held cards on
+the next pass) or revert the commit and run `0047` down.

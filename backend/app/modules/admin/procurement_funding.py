@@ -121,6 +121,7 @@ class FundingIn(BaseModel):
     zzshu_card_issuers: list[str] | None = Field(default=None, max_length=fs.MAX_ISSUERS)
     vmcardio_bin_priority: list[str] | None = Field(default=None, max_length=fs.MAX_BINS)
     vmcardio_reserve_slots: int | None = Field(default=None, ge=0, le=100)
+    zzshu_card_hold_days: int | None = Field(default=None, ge=0, le=90)
     totp_code: str = Field(min_length=6, max_length=8, repr=False)
 
 

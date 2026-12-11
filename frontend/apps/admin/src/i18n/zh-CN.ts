@@ -1411,6 +1411,9 @@ const zhCN: AdminMessages = {
     issuersHint: '为 zzshu 订单开专用卡的发卡方，排在前面的优先（供应商代码，用空格分隔）。只有前一个发卡方没有开出卡时才会用下一个。可选：{options}。',
     vmBins: 'vmcardio 卡段（BIN 前缀）',
     vmBinsHint: '用空格分隔，优先的在前。vmcardio 只使用这些卡段，产品按 BIN 查询。',
+    holdDays: '用过的卡冻结保留（天）',
+    holdDaysHint:
+      '订单结束后先退款再冻结该卡：它会拒绝后续任何扣款，而上游的延迟退款仍能退回到这张卡；保留期满后自动删除。填 0 表示订单一结束就删除。0 至 90 天。',
     vmReserve: 'vmcardio 保留开卡名额',
     vmReserveHint: '某个 vmcardio 产品剩余开卡名额不超过此数时会被跳过，把名额留给其他用途。0 至 100。',
     daily: '每日上限',
@@ -1439,6 +1442,7 @@ const zhCN: AdminMessages = {
       issuers: '1 至 4 个不重复的已配置供应商，例如 zovocard vmcardio',
       vmBins: '最多 20 个 6–9 位数字的前缀',
       vmReserve: '0 至 100 的整数',
+      holdDays: '0 至 90 的整数（天）',
       bad_funding_settings: '有数值无效（发卡方必须是已配置的供应商）',
       bins: '最多 20 个 6–9 位数字的前缀',
       code: '请输入 6 位验证码',

@@ -364,11 +364,13 @@ class VmcardioSupplier:
             return None
         return DedicatedRead(status, available, _last4(data), parse_secret(data))
 
-    async def finish_dedicated_card(self, card_id: str) -> Decimal | None:
+    async def finish_dedicated_card(self, card_id: str, *, hold: bool = False) -> Decimal | None:
         """The order is over (or never reached zzshu): move what is left back to the account
         (``refundCard``) and delete the card (which returns the rest). Returns the leftover that
         went back (USD) or ``None`` when nothing could be confirmed (the card stays; the caller
-        audits it for staff)."""
+        audits it for staff). ``hold`` (ADR-066): FREEZE the card after the refund
+        (``/v2/freezeCard`` status ``CANCELLED``, the vendor's word for frozen) instead of deleting
+        it; the engine deletes it after the hold. A refused freeze falls back to the delete."""
         vid = vm_id_of(card_id)
         if vid is None:
             return None
@@ -401,6 +403,24 @@ class VmcardioSupplier:
                 refunded = True
             except SupplierError as exc:
                 log.warning("dedicated card refund refused reason=%s", exc.reason)
+        if hold and status in ("ACTIVE", "CANCELLED"):
+            frozen = status == "CANCELLED"
+            if not frozen:
+                try:
+                    await self.client.call(
+                        "/v2/freezeCard", {"vm_card_id": vid, "status": "CANCELLED"}
+                    )
+                    frozen = True
+                except SupplierError as exc:
+                    log.warning("dedicated card freeze refused reason=%s", exc.reason)
+            if frozen:
+                self._wallet_hit = None
+                # what MOVED now; ``REFUND_KEEP`` stays on the frozen card and comes back with
+                # the delete, which reports it in its turn
+                kept = Leftover(amt if refunded else Decimal(0))
+                kept.refunded = refunded
+                kept.frozen = True
+                return kept
         try:
             await self.client.call(
                 "/v2/deleteCard", {"vm_card_id": vid}, request_id=f"vd-{vid}-{bucket}"[:64]

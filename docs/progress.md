@@ -6,6 +6,15 @@ Update this file in every PR. Phases are defined in [review-v2.md §8](review-v2
 
 **Hand-off 2026-11-18 (after PR #49; the owner's order #29 → #30 → #31 is done on the demo). START HERE.**
 
+- **2026-12-11 Round 2 PR2: a used dedicated card is frozen, not deleted (`feat/dedicated-card-hold`, owner
+  2026-12-11, ADR-066, migration 0047).** The dedicated card of a zzshu order is refunded and FROZEN when the
+  order ends (ZovoCard `/cards/freeze`, vmcardio `/v2/freezeCard`), so it refuses later charges while a late
+  refund from the vendor still lands on it, and is deleted when the hold is over: funding setting
+  `zzshu_card_hold_days` (default 7, 0-90, 0 = the old delete-at-once), `procurement_jobs.card_hold_until` and
+  the throttled `sweep_held_cards` pass. A refused freeze falls back to the delete; a create refusal still
+  deletes at once. The console's order read no longer finishes the card (`JobSpec.read_only`). Timeline
+  `card_frozen` / `card_swept` and `procurement.zzshu_card` carry `frozen` and `hold_until`.
+  **Next:** deploy with the batch (migration 0047 first), then watch the first frozen card through its hold.
 - **2026-12-11 Pay pages open the order; chat values without icons (`feat/pay-redirect-smart-text`, owner round 2
   items 8 + 9, frontend only).** Alipay and USDT pay pages: once the payment shows, "Opening your order in 3 s…" then
   the order page (codes, delivery) replaces the pay page; "Stay here" cancels; the countdown pauses in a background

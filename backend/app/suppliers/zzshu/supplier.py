@@ -349,7 +349,8 @@ class ZzshuSupplier:
     async def _finish(
         self, out: Any, code: str, card_id: str, *, supplier_stop: bool = False
     ) -> Result:
-        """A definite refusal of the create: the card goes back to the wallet, staff decide."""
+        """A definite refusal of the create: the card goes back to the wallet, staff decide.
+        Never held (ADR-066): no order exists, so no late refund can land on it."""
         leftover = await self.funding.finish_dedicated_card(card_id)
         res: Result = out(
             Outcome.FATAL,
@@ -359,6 +360,12 @@ class ZzshuSupplier:
             card_returned=getattr(leftover, "refunded", True),
         )
         return replace(res, supplier_stop=True) if supplier_stop else res
+
+    async def delete_held_card(self, card_id: str) -> Decimal | None:
+        """ADR-066: the hold of a FROZEN dedicated card is over: refund what the vendor kept on it
+        and delete it. ``None`` = nothing could be confirmed (the engine keeps the hold and tries
+        again). Called by the engine's sweeper, never during an order."""
+        return await self.funding.finish_dedicated_card(card_id, hold=False)
 
     async def query(self, job: JobSpec) -> Result:
         """Read the order by its ``card_key``. No key recorded = a create whose answer was lost:
@@ -400,12 +407,22 @@ class ZzshuSupplier:
         }  # fmt: skip
         if st.status in ("pending", "processing"):
             return Result(Outcome.ACCEPTED_PENDING, detail=vstatus, **common)
-        leftover = await self.funding.finish_dedicated_card(card_id) if card_id else None
-        sweep = {
-            "card_leftover": leftover,
-            "card_swept": leftover is not None,
-            "card_returned": getattr(leftover, "refunded", True),
-        }
+        if job.read_only:  # ADR-066: the console only READS the order (``direct_order_state``)
+            sweep: dict[str, Any] = {}
+        else:
+            # ADR-066: the order is over. Refund what is left, then FREEZE the card for the hold
+            # (it refuses later charges, and a late vendor refund still lands on it); the engine
+            # deletes it when the hold is over. A hold of 0 days deletes it right here (ADR-054).
+            hold = job.card_hold_days is None or job.card_hold_days > 0
+            leftover = (
+                await self.funding.finish_dedicated_card(card_id, hold=hold) if card_id else None
+            )
+            sweep = {
+                "card_leftover": leftover,
+                "card_swept": leftover is not None,
+                "card_returned": getattr(leftover, "refunded", True),
+                "card_frozen": getattr(leftover, "frozen", False),
+            }
         if st.status == "success":
             detail = "completed" if st.cancelled else "completed:renew_unconfirmed"
             text = "----".join((f"gpt/{spec.plan}", mask or "-", st.order_no or ref))

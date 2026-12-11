@@ -1000,6 +1000,7 @@ def _spec(
     upgrade_usd: Decimal | None = None,
     cancel_renewal: bool = False,
     card_open: CardOpenState | None = None,
+    card_hold_days: int | None = None,
 ) -> JobSpec:
     voiding = mode in ("void", "dvoid")
     tol = Decimal(str(tolerance))
@@ -1030,6 +1031,7 @@ def _spec(
         upgrade_max_usd=upgrade_usd,
         cancel_renewal=cancel_renewal,
         card_open=card_open,
+        card_hold_days=card_hold_days,
     )
 
 
@@ -1639,6 +1641,11 @@ async def _lease(ctx: ProcurementContext, job_id: uuid.UUID, tenant_id: uuid.UUI
             ),
             card_open=(
                 _card_open_state(ctx, job) if _dedicated(offer) and mode == "submit" else None
+            ),
+            card_hold_days=(
+                topups.hold_days(await topups.settings_of(db, job.tenant_id))
+                if _dedicated(offer) and mode == "query"
+                else None
             ),
         )
         lease = Lease(
@@ -2860,7 +2867,10 @@ async def _zzshu_card(
     """ADR-054: what staff and support see of a zzshu order's dedicated card: its id and last four
     (never a number), what was loaded and what went back to the wallet, in the job record, the
     audit log and the job timeline. A card that is left with money after the order is over gets a
-    warning row (the API alerts staff)."""
+    warning row (the API alerts staff).
+
+    ADR-066 (owner 2026-12-11): a card the issuer FROZE instead of deleting is recorded with the
+    day it may be deleted (``card_hold_until``); :func:`sweep_held_cards` deletes it then."""
     if (
         res.card_id
         and (
@@ -2904,7 +2914,21 @@ async def _zzshu_card(
              "msg": f"Dedicated card {job.card_last4 or '-'} ({issuer}, {cid}) opened, loaded "
              f"{res.card_loaded:.2f} USD"}
         )  # fmt: skip
-    if res.card_swept:
+    hold_until: datetime | None = None
+    if res.card_swept and res.card_frozen:
+        # ADR-066: the card is kept, refusing charges, until the hold is over; the sweeper
+        # (:func:`sweep_held_cards`) deletes it then, so a late vendor refund still comes back
+        days = topups.hold_days(await topups.settings_of(db, job.tenant_id))
+        hold_until = now + timedelta(days=days)
+        job.card_hold_until = hold_until
+        events.append(
+            {"tid": f"zzcard-frozen-{cid}", "cat": "zzshu", "code": "card_frozen",
+             "msg": f"Dedicated card {job.card_last4 or '-'} ({issuer}) returned "
+             f"{(res.card_leftover or Decimal(0)):.2f} USD to the wallet and was frozen; it is "
+             f"deleted after {days} day(s), on {hold_until:%Y-%m-%d %H:%M} UTC"}
+        )  # fmt: skip
+    elif res.card_swept:
+        job.card_hold_until = None
         events.append(
             {"tid": f"zzcard-swept-{cid}", "cat": "zzshu", "code": "card_swept",
              "msg": (
@@ -2930,6 +2954,8 @@ async def _zzshu_card(
                 "leftover": str(res.card_leftover) if res.card_leftover is not None else None,
                 "swept": res.card_swept,
                 "returned": res.card_swept and res.card_returned,
+                "frozen": res.card_frozen,
+                "hold_until": hold_until.isoformat() if hold_until else None,
                 "currency": "USD",
             },
             severity="info",
@@ -3105,6 +3131,115 @@ async def sweep_leftovers(
     return swept
 
 
+async def _delete_held_card(
+    ctx: ProcurementContext, tenant_id: uuid.UUID, job_id: uuid.UUID
+) -> bool:
+    """Delete ONE job's frozen dedicated card. ``False`` = nothing done (the hold stays, so the
+    next pass tries again); a vendor error is raised to the caller."""
+    async with tenant_session(ctx.maker, tenant_id) as db:
+        job = await db.scalar(
+            select(ProcurementJob).where(
+                ProcurementJob.id == job_id, ProcurementJob.tenant_id == tenant_id
+            )
+        )
+        if job is None or job.card_hold_until is None:
+            return False
+        card_id, last4 = job.card_id, job.card_last4
+        offer = await _offer_any(db, job) if job.offer_id else None
+        if not card_id or offer is None:  # nothing to delete (or no way to reach the issuer)
+            job.card_hold_until = None
+            await audit(
+                db,
+                tenant_id=tenant_id,
+                action="procurement.zzshu_card_hold_dropped",
+                target=f"procurement_job:{job_id}",
+                detail={"card_id": clean_detail(card_id or "", 48), "reason": "no_issuer"},
+                severity="warning",
+            )
+            await db.commit()
+            return False
+        ref = offer.ref
+        await db.rollback()
+    sup = engine_supplier(ctx, ref)
+    drop = getattr(sup, "delete_held_card", None)
+    if drop is None:
+        return False
+    leftover = await drop(card_id)
+    if leftover is None:  # the vendor did not confirm: keep the hold, try again next pass
+        log.warning("held card delete unconfirmed job=%s", job_id)
+        return False
+    issuer = _issuer_of(card_id)
+    cid = clean_detail(card_id, 48)
+    async with tenant_session(ctx.maker, tenant_id) as db:
+        job = await db.scalar(
+            select(ProcurementJob).where(
+                ProcurementJob.id == job_id, ProcurementJob.tenant_id == tenant_id
+            )
+        )
+        if job is None:
+            return True
+        job.card_hold_until = None
+        _record_progress(
+            job,
+            {"events": [{"tid": f"zzcard-deleted-{cid}", "cat": "zzshu", "code": "card_swept",
+                         "msg": f"Dedicated card {last4 or '-'} ({issuer}) held since the order "
+                         f"was over and was deleted; {leftover:.2f} USD came back"}]},
+            "engine",
+            utcnow(),
+        )  # fmt: skip
+        await audit(
+            db,
+            tenant_id=tenant_id,
+            action="procurement.zzshu_card",
+            target=f"procurement_job:{job_id}",
+            detail={
+                "order_id": str(job.order_id),
+                "issuer": issuer,
+                "card_id": cid,
+                "last4": last4,
+                "leftover": str(Decimal(leftover)),
+                "swept": True,
+                "returned": getattr(leftover, "refunded", True),
+                "frozen": False,
+                "hold_until": None,
+                "currency": "USD",
+            },
+            severity="info",
+        )
+        await db.commit()
+    return True
+
+
+async def sweep_held_cards(ctx: ProcurementContext, *, force: bool = False) -> int:
+    """ADR-066 (owner 2026-12-11): delete the zzshu dedicated cards whose hold is over. Until then
+    they stay FROZEN at the issuer: they refuse any charge, and a late refund from the vendor still
+    lands on the card that paid. Returns the cards deleted. Throttled by
+    ``card_hold_sweep_interval_s``; one failing card never stops the others."""
+    mono = time.monotonic()
+    interval = ctx.settings.card_hold_sweep_interval_s
+    if not force and ctx.held_swept_at is not None and mono - ctx.held_swept_at < interval:
+        return 0
+    ctx.held_swept_at = mono
+    async with tenant_session(ctx.maker, None) as db:
+        rows = (
+            await db.execute(
+                select(ProcurementJob.id, ProcurementJob.tenant_id)
+                .where(ProcurementJob.card_hold_until <= utcnow())
+                .order_by(ProcurementJob.card_hold_until)
+                .limit(20)
+            )
+        ).all()
+        await db.rollback()
+    done = 0
+    for jid, tid in rows:
+        try:
+            if await _delete_held_card(ctx, tid, jid):
+                done += 1
+        except Exception as exc:  # the hold stays: the next pass tries the same card again
+            log.error("held card delete failed job=%s error=%s", jid, type(exc).__name__)
+    return done
+
+
 async def sweep_all(ctx: ProcurementContext) -> int:
     """Scheduled leftover sweep (owner 2026-11-21): for every enabled supplier with an enabled
     direct offer of a standard tier, :func:`sweep_leftovers` (same rules as after an order)."""
@@ -3204,7 +3339,12 @@ async def direct_order_state(
         if job.kind != "direct" or job.offer_id is None or not (job.maybe_sent or job.upstream_ref):
             return {"state": "not_sent", "upstream_ref": job.upstream_ref}
         offer = await _offer_any(db, job)
-        spec = _spec(job, offer, "query", ctx.settings.direct_quote_tolerance) if offer else None
+        # ADR-066: report only. The card is the engine's to finish (and this runs for staff)
+        spec = (
+            replace(_spec(job, offer, "query", ctx.settings.direct_quote_tolerance), read_only=True)
+            if offer
+            else None
+        )
         # the rollback expires every attribute of ``job`` (issue #54 F3): keep the primitive
         known_ref = job.upstream_ref
         await db.rollback()
@@ -3255,6 +3395,10 @@ async def run_once(ctx: ProcurementContext) -> int:
         await sweep_credentials(ctx)
     except Exception as exc:
         log.error("session sweep failed error=%s", type(exc).__name__)
+    try:  # ADR-066: dedicated cards whose hold is over (throttled, usually a no-op)
+        n += await sweep_held_cards(ctx)
+    except Exception as exc:
+        log.error("held card sweep failed error=%s", type(exc).__name__)
     while n < 100 and await process_outbox_one(ctx):
         n += 1
     for jid, tid in await due_jobs(ctx):
