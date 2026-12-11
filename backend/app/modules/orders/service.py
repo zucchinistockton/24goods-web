@@ -582,6 +582,9 @@ async def buy_now(
     markup = pricer.markup(product, base) * qty if pricer else 0
     subtotal = unit * qty
     value = normalize_value(product.buyer_input, buyer_input)
+    # ADR-063: no payable channel for this product = no order, decided before any vendor call
+    if not entry_cfg(await tenant_settings(db, buyer.tenant_id), product.pay_channels).enabled:
+        raise Unavailable("Payment channel is not available")
     direct = None
     if product.delivery_mode == "upstream_direct":
         # the buyer's account session: validated and sealed here, kept OUT of buyer_input

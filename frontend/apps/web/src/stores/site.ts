@@ -74,14 +74,24 @@ export const useSiteStore = defineStore('site', () => {
   const restricted = computed(
     () => !!offered.value && !!channels.value && offered.value.length < channels.value.length,
   )
+  /** The pick if it is in `list`, else Alipay, else the first one (the server prices the same way). */
+  function pickIn(list: PaymentChannel[] | null): PaymentChannel | null {
+    return (
+      list?.find((c) => c.id === selectedId.value) ??
+      list?.find((c) => c.id === DEFAULT_PAY_CHANNEL) ??
+      list?.[0] ??
+      null
+    )
+  }
   /** Channel used for pay + fee display: the pick if still offered, else Alipay, else the first offered. */
-  const channel = computed<PaymentChannel | null>(
-    () =>
-      offered.value?.find((c) => c.id === selectedId.value) ??
-      offered.value?.find((c) => c.id === DEFAULT_PAY_CHANNEL) ??
-      offered.value?.[0] ??
-      null,
-  )
+  const channel = computed<PaymentChannel | null>(() => pickIn(offered.value))
+  /**
+   * Channel to pay an order / checkout with, given the ids the server priced for it (its
+   * `channel_totals` keys): independent of the page's own restriction. null ids = the page's offer.
+   */
+  function pickFor(ids: string[] | null): PaymentChannel | null {
+    return pickIn(ids ? (channels.value?.filter((c) => ids.includes(c.id)) ?? null) : offered.value)
+  }
   const permille = computed(() => channel.value?.permille ?? 0)
   const feeWhole = computed(() => channel.value?.fee_whole === true)
   /** Feature toggles: everything defaults to on (older backends / not loaded yet), resellers to off. */
@@ -123,6 +133,7 @@ export const useSiteStore = defineStore('site', () => {
     offered,
     restricted,
     restrict,
+    pickFor,
     selectedId,
     select,
     permille,

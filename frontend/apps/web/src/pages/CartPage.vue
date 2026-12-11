@@ -25,7 +25,7 @@ import PowStatus from '../components/PowStatus.vue'
 import { isPowAbort } from '../composables/usePow'
 import { useEnsureAccount } from '../composables/useEnsureAccount'
 import { recalledSrc, stashAccessCode } from '../lib/attribution'
-import { channelId } from '../lib/orderActions'
+import { allowedOf, channelId } from '../lib/orderActions'
 import { CART_MAX_QTY, useCartStore, type CartLine } from '../stores/cart'
 import { useAuthStore } from '../stores/auth'
 import { useSiteStore } from '../stores/site'
@@ -253,7 +253,8 @@ async function submit() {
       firstOrder ??= o.id
     }
     cart.removeMany(chosen.map((l) => l.key))
-    const { pay_url } = await api.checkout.pay(checkoutNo, await channelId())
+    // the checkout's own channels (ADR-063): the cart's restriction is gone once its lines are removed
+    const { pay_url } = await api.checkout.pay(checkoutNo, await channelId(allowedOf(r.checkout.channel_totals)))
     const safe = safePayUrl(pay_url)
     if (!safe) throw new Error('unsafe pay_url')
     window.location.assign(safe)

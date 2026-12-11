@@ -80,8 +80,10 @@ function orderLink() {
 }
 async function retry() {
   try {
-    if (isCheckout.value) await payCheckout(no.value)
-    else await payOrder({ id: no.value, checkout_no: null })
+    // start again on the same network (the server still checks the item allows it)
+    const ch = view.value?.channel
+    if (isCheckout.value) await payCheckout(no.value, undefined, ch)
+    else await payOrder({ id: no.value, checkout_no: null }, ch)
   } catch {
     /* already toasted */
   }

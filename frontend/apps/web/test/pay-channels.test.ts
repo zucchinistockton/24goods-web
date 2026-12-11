@@ -49,6 +49,23 @@ describe('ADR-063: the picker offers only the channels the item allows', () => {
     expect(site.restricted).toBe(false)
   })
 
+  it('pickFor: pays with what the server priced, whatever the page restriction (My Orders, chat, cart)', () => {
+    const site = useSiteStore()
+    site.channels = [ch('zpay_alipay', 30), ch('usdt_bep20', 10), ch('usdt_trc20', 0)]
+    site.select('zpay_alipay')
+    // no page restriction (My Orders): a USDT-only order still pays with a USDT channel
+    expect(site.pickFor(['usdt_trc20'])?.id).toBe('usdt_trc20')
+    // a stale restriction (the cart after its lines are removed) does not matter either
+    site.restrict(['zpay_alipay'])
+    expect(site.pickFor(['usdt_bep20', 'usdt_trc20'])?.id).toBe('usdt_bep20')
+    // the buyer's pick wins when allowed; null ids = the page's own offer
+    site.select('usdt_trc20')
+    expect(site.pickFor(['usdt_bep20', 'usdt_trc20'])?.id).toBe('usdt_trc20')
+    site.restrict(null)
+    expect(site.pickFor(null)?.id).toBe('usdt_trc20')
+    expect(site.pickFor([])).toBeNull()
+  })
+
   it('no channel in common: nothing is offered and nothing can be picked', () => {
     const site = useSiteStore()
     site.channels = [ch('zpay_alipay', 30), ch('usdt_trc20', 0)]
