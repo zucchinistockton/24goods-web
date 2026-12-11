@@ -4,12 +4,17 @@ import { useRoute, useRouter } from 'vue-router'
 import { useI18n } from 'vue-i18n'
 import { formatPrice, safePayUrl, type EpayPaymentView } from '@24goods/shared'
 import { api } from '../api'
+import ScamNotice from '../components/ScamNotice.vue'
+import { useSiteStore } from '../stores/site'
 import { toastError } from '../ui'
 
 const route = useRoute()
 const router = useRouter()
 const { t, locale } = useI18n()
 const view = ref<EpayPaymentView | null>(null)
+const site = useSiteStore()
+void site.load()
+const no = computed(() => String(route.params.no ?? ''))
 const failed = ref(false)
 const busy = ref(false)
 const qr = computed(() => view.value?.qr_svg ? `data:image/svg+xml;base64,${btoa(view.value.qr_svg)}` : '')
@@ -21,7 +26,7 @@ async function load() {
   if (busy.value) return
   busy.value = true
   try {
-    view.value = await api.epayPay(String(route.params.no))
+    view.value = await api.epayPay(no.value)
     failed.value = false
   } catch (e) {
     failed.value = true
@@ -46,6 +51,7 @@ onBeforeUnmount(() => clearInterval(timer))
         <p v-else-if="view.status === 'manual_review'">{{ t('pay.review') }}</p>
         <p v-else-if="view.expired">{{ t('pay.expired') }}</p>
         <template v-else>
+          <ScamNotice :order-no="no" :amount="formatPrice(view.amount, view.currency, locale)" :store="site.headerName" />
           <img v-if="qr" :src="qr" :alt="t('pay.qrAlt')" width="240" height="240" />
           <p>{{ t('epay.scan') }}</p>
           <a v-if="openUrl" :href="openUrl" class="wallet-link" rel="noreferrer">{{ t('epay.openAlipay') }}</a>

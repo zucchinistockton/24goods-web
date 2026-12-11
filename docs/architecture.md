@@ -1018,6 +1018,26 @@ the channel fee is added at checkout (`fee = ceil(net * permille / 1000)`, optio
 - Staff get the exact list price for a buyer total, or are told it cannot be hit exactly.
 - A change of the server's fee rule fails the parity test until the shared helper follows.
 
+### ADR-064: Anti-scam notice with every payment QR (issue #133 §5, 2026-12-11)
+
+**Context.** In triangle fraud, a scammer forwards a shop's payment QR code or pay link to a victim (a "refund", a
+part-time job, a friend asking for help). The victim pays, then disputes the charge with Alipay, and the merchant
+account takes the chargeback or freeze. Issue #133 proposes drawing a warning into the QR SVG itself.
+
+**Decision.**
+- Both pay pages (`EpayPayPage`, `UsdtPayPage`) show a notice in the same card, directly above the QR:
+  - "Pay only for your own order";
+  - the order number and amount;
+  - "if someone else sent you this code or link, stop: it is a scam; <store> never asks you to pay for anyone
+    else".
+- A screenshot of the code normally carries the notice.
+- The QR image is **not** changed: no text inside or around the matrix, no watermark. Scanning reliability comes
+  first, and the gateway-provided QR stays byte-identical.
+- The text is fixed and translated (en / zh-CN). A merchant-editable text is not built.
+
+**Consequences.** A screenshot cropped to the bare QR square loses the notice; that is the price of an unaltered
+code. Rollback: frontend only.
+
 ### ADR-065: Buyer-risk panel in the staff inbox (issue #133 §6, 2026-12-11)
 
 **Context.** While chatting, staff could not see whether a buyer looks risky. Useful signals include a fresh guest

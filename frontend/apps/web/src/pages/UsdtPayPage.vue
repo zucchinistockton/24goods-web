@@ -4,7 +4,9 @@ import { useRoute, useRouter } from 'vue-router'
 import { useI18n } from 'vue-i18n'
 import { copyText, formatPrice, fromMinor, goBack, isApiError, type UsdtPayView } from '@24goods/shared'
 import { api } from '../api'
+import ScamNotice from '../components/ScamNotice.vue'
 import { payCheckout, payOrder } from '../lib/orderActions'
+import { useSiteStore } from '../stores/site'
 import { showSuccessToast, toastError } from '../ui'
 
 /**
@@ -16,6 +18,8 @@ const route = useRoute()
 const router = useRouter()
 const { t, locale } = useI18n()
 const no = computed(() => String(route.params.no ?? ''))
+const site = useSiteStore()
+void site.load()
 const isCheckout = computed(() => no.value.toUpperCase().startsWith('C'))
 const view = ref<UsdtPayView | null>(null)
 const failed = ref(false)
@@ -113,6 +117,11 @@ async function retry() {
             <span class="cap">{{ t('pay.expiresIn') }}</span>
             <span class="clock" :class="{ low: left < 60 }">{{ clock }}</span>
           </div>
+          <ScamNotice
+            :order-no="no"
+            :amount="formatPrice(fromMinor(BigInt(view.fiat_amount_minor)), view.currency, locale)"
+            :store="site.headerName"
+          />
           <img class="qr" :src="qr" :alt="t('pay.qrAlt')" width="180" height="180" />
           <div class="addr-block">
             <span class="cap">{{ t('pay.address') }}</span>
