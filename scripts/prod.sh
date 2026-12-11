@@ -3,7 +3,9 @@
 #
 #   scripts/prod.sh sync                  copy deploy/ files (+ TLS certs) to c4:/opt/kesiv/deploy
 #   scripts/prod.sh bootstrap             FIRST RUN ONLY: generate secrets/env on c4 (MODE=prod), fetch admin login
-#   scripts/prod.sh deploy                pull :main images and (re)start the stack (idempotent)
+#   scripts/prod.sh deploy [tag]          deploy ONE build (default tag: main, or a 40-char <sha>):
+#                                         pull -> digest -> checks -> pin in .env -> migrate -> up
+#   scripts/prod.sh verify [tag]          read-only: one build everywhere? pinned? files in step?
 #   scripts/prod.sh status | ps           container state, health, disk, memory
 #   scripts/prod.sh logs [svc] [args]     e.g. logs api -f --tail 100
 #   scripts/prod.sh backup                run a backup on c4 now and copy it to /root/kesiv-backups/
@@ -47,6 +49,8 @@ rcp_from() { sshpass -f "$SECRETS/c4_ssh_pw" scp -P "$PORT" -o StrictHostKeyChec
 # `--remove-orphans` ambiguous for those containers.
 PROFILES="${PROD_COMPOSE_PROFILES:-procurement,usdt}"
 DC="cd $RDEPLOY && COMPOSE_PROFILES=$PROFILES docker compose -f docker-compose.yml -f docker-compose.prod.yml --env-file .env"
+API_REPO="ghcr.io/$GHCR_USER/goods24-api"
+WEB_REPO="ghcr.io/$GHCR_USER/goods24-web"
 
 ghcr_login() {
   [[ -r "$SECRETS/ghcr_token" ]] || die "missing $SECRETS/ghcr_token"
@@ -94,22 +98,164 @@ cmd_bootstrap() {
   c_warn "Back up c4:$RDEPLOY/{secrets,env,.env} now ('scripts/prod.sh backup' does it): the vault private keys cannot be regenerated."
 }
 
+# ------------------------------------------------- one build per deploy (version consistency)
+# A tag is a moving target: `:main` can change between the pull, the migration and the restart,
+# and it can even be STALE (2026-12-11: a failed Trivy job left `:main` three commits behind main,
+# so a deploy would silently have gone backwards). So `deploy` resolves the tag to a content
+# DIGEST once, checks it, pins it in c4's .env and runs everything from that one build.
+
+# Pull a tag by name. `.env` holds digests after the first pinned deploy, so the services' own
+# image reference can no longer be used to fetch a new build.
+pull_tag() {
+  rsh "docker pull -q '$1:$2' >/dev/null" || die "cannot pull $1:$2 (GHCR login? does the tag exist?)"
+}
+
+# "<repo>@<digest> <revision>" for a pulled tag, or "none none".
+resolve_image() {
+  rsh "bash -s -- '$1' '$2'" <<'EOF'
+set -u
+repo="$1"; img="$1:$2"
+dig=$(docker image inspect "$img" --format '{{range .RepoDigests}}{{println .}}{{end}}' 2>/dev/null \
+      | awk -v r="$repo@" 'index($0, r) == 1 { print; exit }')
+rev=$(docker image inspect "$img" \
+      --format '{{ index .Config.Labels "org.opencontainers.image.revision" }}' 2>/dev/null)
+printf '%s %s\n' "${dig:-none}" "${rev:-none}"
+EOF
+}
+
+# The build's revision, as the running api container reports it (empty when nothing runs).
+running_revision() {
+  rsh "docker inspect --format '{{ index .Config.Labels \"org.opencontainers.image.revision\" }}' goods24-api-1 2>/dev/null" || true
+}
+
+# c4 runs the stack from files `sync` put in $RDEPLOY while the code comes from the image, so the
+# two can drift apart: a service, env file, port or route the build expects may be missing (or,
+# as on 2026-12-11, a route the build added is missing from the config). Compare the files the
+# running stack ACTUALLY uses: the two compose files, plus every host path they bind-mount
+# (so the list follows the compose files instead of going stale here). Mounted directories are
+# compared file by file; `certs` is TLS material from $SECRETS, not from git, so it is skipped.
+MOUNT_SKIP="certs"
+deploy_files_used() {
+  local rev="$1" mounts
+  mounts=$(git -C "$ROOT" show "$rev:deploy/docker-compose.yml" "$rev:deploy/docker-compose.prod.yml" \
+             2>/dev/null | grep -oE '\- "?\./[A-Za-z0-9_./-]+' | sed 's/.*\.\///' | sort -u)
+  printf 'docker-compose.yml\ndocker-compose.prod.yml\n'
+  local m
+  for m in $mounts; do
+    [[ " $MOUNT_SKIP " == *" $m "* ]] && continue
+    # a directory in the tree expands to its files; a single file prints itself
+    git -C "$ROOT" ls-tree -r --name-only "$rev" "deploy/$m" | sed 's#^deploy/##'
+  done
+}
+
+check_deploy_files() {
+  local rev="$1" f want have mismatch=0
+  git -C "$ROOT" cat-file -e "$rev^{commit}" 2>/dev/null || {
+    c_warn "revision ${rev:0:7} is not in this checkout: skipping the deploy-file check ('git fetch origin')"
+    return 0
+  }
+  for f in $(deploy_files_used "$rev"); do
+    want=$(git -C "$ROOT" show "$rev:deploy/$f" 2>/dev/null | sha256sum | cut -d' ' -f1) || continue
+    have=$(rsh "sha256sum $RDEPLOY/$f 2>/dev/null | cut -d' ' -f1" || true)
+    if [[ -z "$have" ]]; then
+      c_warn "deploy/$f is missing on c4"
+      mismatch=1
+    elif [[ "$want" != "$have" ]]; then
+      c_warn "deploy/$f on c4 does not match the build ${rev:0:7}"
+      mismatch=1
+    fi
+  done
+  (( mismatch == 0 ))
+}
+
+# Refuse a deploy that goes BACKWARDS. Both revisions must be in this checkout to judge it.
+check_not_a_downgrade() {
+  local new="$1" old="$2"
+  [[ -n "$old" && "$new" != "$old" ]] || return 0
+  git -C "$ROOT" cat-file -e "$new^{commit}" 2>/dev/null || return 0
+  git -C "$ROOT" cat-file -e "$old^{commit}" 2>/dev/null || return 0
+  if git -C "$ROOT" merge-base --is-ancestor "$new" "$old"; then
+    die "that build is OLDER than what production runs (${new:0:7} is an ancestor of ${old:0:7}). A stale tag usually means the newer CI run failed to publish. PROD_ALLOW_DOWNGRADE=1 to deploy it anyway."
+  fi
+}
+
+# Pin both images to their digests in c4's .env, so every later compose call on the box (ours and
+# anyone's) acts on exactly this build. `.env.prev` is the previous file, for a quick rollback.
+pin_env_images() {
+  rsh "bash -s -- '$RDEPLOY' '$1' '$2'" <<'EOF'
+set -eu
+cd "$1"
+cp -p .env .env.prev
+cp -p .env .env.new
+grep -vE '^(API_IMAGE|WEB_IMAGE)=' .env.prev > .env.new
+printf 'API_IMAGE=%s\nWEB_IMAGE=%s\n' "$2" "$3" >> .env.new
+mv .env.new .env
+EOF
+}
+
+# Every running container built from our images must report the SAME revision. A mixed stack is
+# how the procurement drift of 2026-12-11 stayed invisible for hours.
+check_one_revision() {
+  local want="$1" out
+  out=$(rsh "bash -s -- '$want' '$API_REPO' '$WEB_REPO'" <<'EOF'
+set -u
+for c in $(docker ps --filter label=com.docker.compose.project=goods24 --format '{{.Names}}' | sort); do
+  ref=$(docker inspect --format '{{.Config.Image}}' "$c")
+  case "$ref" in "$2"*|"$3"*) ;; *) continue ;; esac
+  rev=$(docker inspect --format '{{ index .Config.Labels "org.opencontainers.image.revision" }}' "$c")
+  [ "$rev" = "$1" ] && printf '  ok       %s %s\n' "$c" "${rev:0:7}" \
+                    || printf '  MISMATCH %s %s\n' "$c" "${rev:-none}"
+done
+EOF
+) || true
+  printf '%s\n' "$out"
+  if printf '%s' "$out" | grep -q MISMATCH; then
+    return 1
+  fi
+  [[ -n "$out" ]] || { c_warn "no container runs our images"; return 1; }
+  return 0
+}
+
 # ------------------------------------------------------------------ deploy
 cmd_deploy() {
+  local tag="${1:-${PROD_IMAGE_TAG:-main}}" api_dig api_rev web_dig web_rev old_rev
   rsh "test -f $RDEPLOY/.env" || die "not bootstrapped: run 'scripts/prod.sh bootstrap' first"
   trap ghcr_logout EXIT
   ghcr_login
   # remember what ran before, for rollback (docs/production.md)
   record_images pre-deploy || c_warn "image history (pre-deploy) not written"
   # procurement and delivery run the api image, so these two pulls cover all five services
-  rsh "$DC pull --quiet api web"
+  pull_tag "$API_REPO" "$tag"
+  pull_tag "$WEB_REPO" "$tag"
+  read -r api_dig api_rev <<<"$(resolve_image "$API_REPO" "$tag")"
+  read -r web_dig web_rev <<<"$(resolve_image "$WEB_REPO" "$tag")"
+  [[ "$api_dig" == "$API_REPO@sha256:"* ]] || die "no content digest for $API_REPO:$tag"
+  [[ "$web_dig" == "$WEB_REPO@sha256:"* ]] || die "no content digest for $WEB_REPO:$tag"
+  [[ "$api_rev" =~ ^[0-9a-f]{40}$ ]] || die "$API_REPO:$tag carries no build revision ($api_rev)"
+  # api and web are built and pushed by the same CI job: different revisions mean one push failed
+  [[ "$api_rev" == "$web_rev" ]] \
+    || die "api and web are different builds (api ${api_rev:0:7}, web ${web_rev:0:7}): wait for CI to publish both, or deploy a '<sha>' tag."
+  old_rev=$(running_revision)
+  printf 'deploying %s -> %s\n  api %s\n  web %s\n' \
+    "$tag" "${api_rev:0:7}" "${api_dig#*@}" "${web_dig#*@}"
+  [[ "${PROD_ALLOW_DOWNGRADE:-}" == 1 ]] || check_not_a_downgrade "$api_rev" "$old_rev"
+  [[ "${PROD_ALLOW_FILE_DRIFT:-}" == 1 ]] || check_deploy_files "$api_rev" \
+    || die "the files c4 runs the stack from do not match this build: run 'scripts/prod.sh sync', then deploy again (PROD_ALLOW_FILE_DRIFT=1 to deploy anyway)."
+  # from here on every compose call runs this one build, whatever the tag does meanwhile
+  pin_env_images "$api_dig" "$web_dig"
   # Migrate FIRST, as a one-off with the new image, while the old release keeps serving: a failed
   # migration aborts here instead of after compose has already removed the running containers
   # (2026-11-10: 0022 failed mid-deploy and the site was down until the rollback).
   if ! rsh "$DC run --rm migrate"; then
-    die "migration failed; the running release was NOT touched. Fix forward or see docs/production.md Rollback."
+    rsh "cd $RDEPLOY && cp -p .env.prev .env" || c_warn "could not restore .env from .env.prev"
+    die "migration failed; the running release was NOT touched and .env is back on the old build. Fix forward or see docs/production.md Rollback."
   fi
-  rsh "$DC up -d --wait --wait-timeout 300 --remove-orphans"
+  if ! rsh "$DC up -d --wait --wait-timeout 300 --remove-orphans"; then
+    # .env stays on the new digests on purpose: part of the stack may already run them, so a
+    # straight re-run of this deploy is the idempotent fix. Going back needs the old digests.
+    record_images up-failed || true
+    die "'up' failed. The stack may be half on ${api_rev:0:7}: re-run this deploy, or roll back with the digests in the last 'deployed' block of $REMOTE/image-history.log (c4:$RDEPLOY/.env.prev holds the previous pins). See docs/production.md Rollback."
+  fi
   ghcr_logout
   trap - EXIT
   # what runs NOW, with content digests (issue #129: only the pre-deploy ids were kept, so the log
@@ -117,7 +263,34 @@ cmd_deploy() {
   record_images deployed || c_warn "image history (deployed) not written"
   rsh "docker image prune -f >/dev/null"
   rsh "$DC ps"
-  c_ok "deploy ok. Run: scripts/prod.sh smoke"
+  check_one_revision "$api_rev" \
+    || die "the stack does not run one build. Re-run the deploy; if a container keeps a different revision, restart that service by name and check its compose profile."
+  c_ok "deploy ok: every service on ${api_rev:0:7} ($tag). Run: scripts/prod.sh smoke"
+}
+
+# ------------------------------------------------------------------ verify (read-only)
+cmd_verify() {
+  local tag="${1:-${PROD_IMAGE_TAG:-main}}" rev dig api_rev ok=0
+  rev=$(running_revision)
+  [[ -n "$rev" ]] || die "nothing running (no goods24-api-1)"
+  printf 'running: %s\n' "${rev:0:7}"
+  check_one_revision "$rev" || ok=1
+  dig=$(rsh "grep -E '^(API_IMAGE|WEB_IMAGE)=' $RDEPLOY/.env" || true)
+  printf 'pinned in .env:\n%s\n' "${dig:-  (none)}"
+  printf '%s' "$dig" | grep -q '@sha256:' \
+    || c_warn ".env still points at a moving tag: the next 'up -d' on the box can change the build"
+  if [[ "${PROD_ALLOW_FILE_DRIFT:-}" != 1 ]]; then
+    check_deploy_files "$rev" || { c_warn "run 'scripts/prod.sh sync' to put c4 back in step"; ok=1; }
+  fi
+  api_rev=$(resolve_image "$API_REPO" "$tag" | cut -d' ' -f2)
+  if [[ "$api_rev" =~ ^[0-9a-f]{40}$ && "$api_rev" != "$rev" ]]; then
+    c_warn "the local $API_REPO:$tag image is ${api_rev:0:7}, not what runs (${rev:0:7})"
+  fi
+  if (( ok == 0 )); then
+    c_ok "verify ok: every service on ${rev:0:7}, and the files c4 runs it from match that build"
+  else
+    die "verify found a problem"
+  fi
 }
 
 # One block per call in $REMOTE/image-history.log:
@@ -269,7 +442,8 @@ cmd="${1:-}"; [[ $# -gt 0 ]] && shift
 case "$cmd" in
   sync) cmd_sync ;;
   bootstrap) cmd_bootstrap ;;
-  deploy) cmd_deploy ;;
+  deploy) cmd_deploy "$@" ;;
+  verify) cmd_verify "$@" ;;
   status|ps) cmd_status ;;
   logs) cmd_logs "$@" ;;
   backup) cmd_backup ;;
