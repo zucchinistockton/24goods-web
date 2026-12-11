@@ -33,6 +33,7 @@ from app.suppliers.base import (
     Availability,
     Balance,
     Capability,
+    HalfCheck,
     JobSpec,
     Money,
     OfferSpec,
@@ -50,7 +51,8 @@ from app.suppliers.zzshu.client import ZzshuClient
 log = logging.getLogger("app.suppliers.zzshu")
 
 # our ZovoCard plan key -> zzshu ``planType``. Upgrades are sold at full price (owner rule), so the
-# ``plus_to_5x`` / ``to_20x`` upgrade types are never used; plus_half, pro_50x are unsupported.
+# ``plus_to_5x`` / ``to_20x`` upgrade types are never used; plus_half, pro_50x are not sold here
+# (``half_price_check`` only reads plus_half eligibility, ADR-060).
 PLAN_TYPES: dict[str, str] = {"go": "go", "plus": "plus", "pro_5x": "pro5", "pro_20x": "pro20"}
 REGIONS: tuple[str, ...] = ("PH", "US", "EG", "CL")  # JP is not offered by zzshu
 POINTS_TTL_S = 60.0
@@ -59,6 +61,14 @@ _REF_RE = re.compile(r"^[A-Za-z0-9._:-]{1,100}$")
 _NO_RE = re.compile(r"[^A-Za-z0-9_-]")
 # zzshu status -> the vocabulary of ``direct_progress`` (buyer steps, staff timeline)
 _VENDOR_STATUS = {"pending": "queued", "processing": "running", "success": "completed"}
+# subscription lookup (ADR-060): read-only and free (no order, no points). ``plus_half`` is answered
+# with these literals, "eligible" / "not eligible"; the reply also carries the account's e-mail and
+# subscriptions, of which only the verdict fields below are ever read
+LOOKUP_PATH = "/tools/subscription-lookup"
+HALF_ELIGIBLE = "\u6709\u8d44\u683c"
+HALF_INELIGIBLE = "\u65e0\u8d44\u683c"
+_PROMO_RE = re.compile(r"^[A-Za-z0-9._-]{1,64}$")
+_PLAN_LABEL_RE = re.compile(r"^[A-Za-z0-9 ._-]{1,32}$")
 
 
 @dataclass(frozen=True)
@@ -179,6 +189,35 @@ class ZzshuSupplier:
             checked_at=now,
             points=seen,
         )
+
+    async def half_price_check(
+        self,
+        product: str,
+        plan: str,
+        country: str | None,
+        currency: str | None,
+        credential: str,
+    ) -> HalfCheck:
+        """Is the buyer's own account eligible for ChatGPT Plus at half price, from the vendor's
+        read-only subscription lookup (ADR-060; the standby of the ZovoCard preflight). Only
+        ``gpt`` / ``plus_half`` is judged: the lookup knows no other promotion. Never raises for a
+        vendor answer; nothing of the reply but the verdict is kept or logged."""
+        del country, currency  # the lookup reads the account, not an offer
+        if product != "gpt" or plan != "plus_half":
+            return HalfCheck("unavailable", "not_supported")
+        token = _session_of(credential)
+        if token is None:
+            return HalfCheck("session_invalid", "session_rejected")
+        try:
+            resp = await self.client.request("POST", LOOKUP_PATH, json_body={"token": token})
+        except SupplierError as exc:
+            # HTTP 400 (vendor code 40020): not a full session document (no access token / id)
+            if exc.status == 400:
+                return HalfCheck("session_invalid", "session_rejected")
+            return HalfCheck("unavailable", exc.reason)
+        finally:
+            token = None
+        return lookup_verdict(resp.data)
 
     async def availability_fresh(self, offer: OfferSpec) -> Availability:
         return await self.availability(offer, fresh=True)
@@ -425,6 +464,33 @@ def _refused(exc: SupplierError) -> Result:
     if exc.outcome is Outcome.UNAVAILABLE:
         return Result(Outcome.FATAL, error_code=exc.reason)
     return Result.from_error(exc)
+
+
+def lookup_verdict(data: Any) -> HalfCheck:
+    """The verdict of a subscription-lookup reply. Eligible: the vendor's ``plus_half`` flag (or a
+    matched promotion id) AND no active subscription on the account (a subscriber cannot take the
+    offer now, whatever the promotion says). Anything else that is not a clear "not eligible" is
+    ``unavailable``, never a pass. The e-mail, ids and subscription details are not read."""
+    if not isinstance(data, dict) or data.get("ok") is not True:
+        return HalfCheck("unavailable", "lookup_unreadable")
+    flag = data.get("plus_half")
+    promo = data.get("plus_half_id")
+    promos = (promo,) if isinstance(promo, str) and _PROMO_RE.fullmatch(promo) else ()
+    label = data.get("session_plan")
+    current = label if isinstance(label, str) and _PLAN_LABEL_RE.fullmatch(label) else None
+    cards = data.get("accounts")
+    active = isinstance(cards, list) and any(
+        isinstance(c, dict) and c.get("active") is True for c in cards
+    )
+    if flag == HALF_ELIGIBLE or promos:
+        if active:
+            return HalfCheck(
+                "ineligible", "subscription_active", current_plan=current, promotions=promos
+            )
+        return HalfCheck("eligible", "", current_plan=current, promotions=promos)
+    if flag == HALF_INELIGIBLE:
+        return HalfCheck("ineligible", "no_half_price_promo", current_plan=current)
+    return HalfCheck("unavailable", "lookup_unreadable")
 
 
 def _session_of(text: str | None) -> dict[str, Any] | None:

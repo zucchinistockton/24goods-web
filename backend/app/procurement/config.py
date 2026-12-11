@@ -30,6 +30,10 @@ class ProcurementSettings:
     balance_interval_s: float = 300.0  # review-v12 §6: balance refreshed every 5 min
     ledger_interval_s: float = 600.0  # review-v12 §6: balance-logs backfill every 10 min
     probe_timeout_s: float = 45.0
+    # half-price eligibility reads (ADR-060): the ZovoCard preflight, then (only when it could not
+    # answer) the zzshu subscription lookup. Together well inside the API's 60 s call.
+    half_check_timeout_s: float = 20.0
+    half_check_standby_timeout_s: float = 15.0
     probes_per_supplier_10min: int = 10
     # review-v12 §11: writes to a production supplier need this explicit opt-in (no dev/demo
     # env file sets it). M1 makes no write calls at all.

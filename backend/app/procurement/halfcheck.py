@@ -7,7 +7,8 @@ the session is logged, stored in ``detail`` or returned.
 
 Methods (owner setting ``half_price_check``, stored on the row at creation):
 
-* ``vendor_preflight``: the supplier's preflight (``ZovoCardSupplier.half_price_check``).
+* ``vendor_preflight``: the supplier's preflight (``ZovoCardSupplier.half_price_check``), with the
+  zzshu subscription lookup as fallback and shadow (ADR-060, :func:`_via_preflight`).
 * ``chatgpt_direct``: :mod:`app.procurement.chatgpt_check` (plain read of the buyer's own account
   check; rate limited per buyer and globally; ``unavailable`` when ChatGPT refuses).
 * ``manual``: never reaches this module (staff decide in the console).
@@ -32,7 +33,7 @@ from app.core.ratelimit import hit
 from app.models import HalfPriceCheck, SupplierAccount, SupplierOffer, Tenant
 from app.procurement import chatgpt_check, service
 from app.procurement.context import ProcurementContext
-from app.suppliers.base import SupplierError
+from app.suppliers.base import HalfCheck, SupplierError
 from app.suppliers.direct_credential import CredentialError, validate_credential
 from app.suppliers.gpt_session import GptSessionError, jwt_claims
 from app.suppliers.registry import SupplierConfigError
@@ -211,7 +212,7 @@ def _quote_view(quote: tuple[int, str, int] | None) -> dict[str, Any] | None:
     return {"amount_minor": minor, "currency": currency, "exponent": exp}
 
 
-async def _via_preflight(
+async def _via_zovocard(
     ctx: ProcurementContext, tenant_id: uuid.UUID, row: Any, credential: str
 ) -> Outcome:
     found = await _source(ctx, tenant_id, row)
@@ -235,7 +236,7 @@ async def _via_preflight(
                     params.get("payment_currency"),
                     credential,
                 ),
-                ctx.settings.probe_timeout_s,
+                ctx.settings.half_check_timeout_s,
             )
         except asyncio.TimeoutError:
             return Outcome("unavailable", "timeout")
@@ -243,6 +244,10 @@ async def _via_preflight(
             return Outcome("unavailable", exc.reason)
     finally:
         await supplier.aclose()
+    return _outcome_of(res)
+
+
+def _outcome_of(res: HalfCheck) -> Outcome:
     detail = {
         "quote": _quote_view(res.quote),
         "current_plan": res.current_plan,
@@ -253,6 +258,106 @@ async def _via_preflight(
     if res.status == "ineligible":
         return Outcome("ineligible", res.reason or "not_eligible", detail, res.account_mask)
     return Outcome(res.status, res.reason, None)
+
+
+# the primary could not answer for a reason the standby cannot cure either: the plan / region is no
+# longer sold there, or the source is not set up (the order would have nowhere to run)
+NO_FALLBACK = frozenset({"no_source", "not_configured", "not_supported", "invalid_offer"})
+
+
+async def _standby(ctx: ProcurementContext, tenant_id: uuid.UUID) -> service.SupplierRef | None:
+    """The enabled zzshu supplier of the platform tenant (it needs no offer for the product: the
+    lookup reads the account, and the order still runs at the primary)."""
+    async with tenant_session(ctx.maker, tenant_id) as db:
+        s = (
+            await db.execute(
+                select(SupplierAccount)
+                .where(
+                    SupplierAccount.tenant_id == tenant_id,
+                    SupplierAccount.adapter == "zzshu",
+                    SupplierAccount.enabled.is_(True),
+                )
+                .order_by(SupplierAccount.priority, SupplierAccount.created_at)
+                .limit(1)
+            )
+        ).scalar_one_or_none()
+        kind = await db.scalar(select(Tenant.kind).where(Tenant.id == tenant_id))
+    if s is None or kind != service.PLATFORM:
+        return None
+    return service.SupplierRef(s.id, s.tenant_id, s.code, s.adapter, s.env, s.health)
+
+
+async def _via_standby(
+    ctx: ProcurementContext, tenant_id: uuid.UUID, row: Any, credential: str
+) -> Outcome | None:
+    """zzshu's subscription lookup; ``None`` = no standby for this check (none configured, or a
+    plan the lookup does not know). Every failure is ``unavailable``, never an exception: the
+    primary's outcome must survive a broken standby."""
+    if row.vendor_product != "gpt" or row.plan != "plus_half":
+        return None
+    try:
+        ref = await _standby(ctx, tenant_id)
+    except Exception as exc:
+        log.warning("half-check standby lookup failed error=%s", type(exc).__name__)
+        return Outcome("unavailable", "standby_failed")
+    if ref is None:
+        return None
+    try:
+        supplier = service.make_supplier(ctx, ref)
+    except SupplierConfigError:
+        return Outcome("unavailable", "standby_not_configured")
+    try:
+        fn = getattr(supplier, "half_price_check", None)
+        if fn is None:
+            return None
+        res = await asyncio.wait_for(
+            fn(row.vendor_product, row.plan, row.country, None, credential),
+            ctx.settings.half_check_standby_timeout_s,
+        )
+    except asyncio.TimeoutError:
+        return Outcome("unavailable", "timeout")
+    except SupplierError as exc:
+        return Outcome("unavailable", exc.reason)
+    except Exception as exc:  # the exception text is not logged (it could quote the reply)
+        log.warning("half-check standby failed error=%s", type(exc).__name__)
+        return Outcome("unavailable", "standby_failed")
+    finally:
+        await supplier.aclose()
+    return _outcome_of(res)
+
+
+async def _via_preflight(
+    ctx: ProcurementContext, tenant_id: uuid.UUID, row: Any, credential: str
+) -> Outcome:
+    """The ZovoCard preflight decides (the order runs there and it enforces the plan once more).
+    Owner decision 2026-12-10 (ADR-060), zzshu's read-only lookup:
+
+    * **fallback**: decides only when ZovoCard could not answer (timeout, vendor / transport error);
+    * **shadow**: when ZovoCard does not quote the half-price plan (``plan_not_quoted``), zzshu's
+      verdict is recorded beside the refusal for comparison, and the refusal stands.
+
+    Any other ZovoCard answer is final and zzshu is not asked."""
+    out = await _via_zovocard(ctx, tenant_id, row, credential)
+    if out.status == "unavailable" and out.reason not in NO_FALLBACK:
+        alt = await _via_standby(ctx, tenant_id, row, credential)
+        if alt is None:
+            return out
+        if alt.status == "unavailable":
+            return replace(out, detail={"standby": {"status": alt.status, "reason": alt.reason}})
+        log.info(
+            "half-check fallback primary=%s standby=%s reason=%s",
+            out.reason,
+            alt.status,
+            alt.reason,
+        )
+        return replace(alt, detail={**(alt.detail or {}), "via": "zzshu", "primary": out.reason})
+    if out.status == "ineligible" and out.reason == "plan_not_quoted":
+        alt = await _via_standby(ctx, tenant_id, row, credential)
+        if alt is not None:
+            log.info("half-check shadow primary=plan_not_quoted standby=%s", alt.status)
+            shadow = {"supplier": "zzshu", "status": alt.status, "reason": alt.reason}
+            return replace(out, detail={**(out.detail or {}), "shadow": shadow})
+    return out
 
 
 def _token_hash(ctx: ProcurementContext, tenant_id: uuid.UUID, token: str) -> str:

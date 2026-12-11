@@ -6,6 +6,17 @@ Update this file in every PR. Phases are defined in [review-v2.md §8](review-v2
 
 **Hand-off 2026-11-18 (after PR #49; the owner's order #29 → #30 → #31 is done on the demo). START HERE.**
 
+- **2026-12-11 Batch 2 PR6: zzshu subscription lookup as fallback and shadow of the half-price preflight
+  (`feat/halfcheck-standby`, issue #131 §2, ADR-060, owner decision "fallback + shadow").** `ZzshuSupplier.half_price_check`
+  reads `POST /tools/subscription-lookup` (read-only, free; only the verdict fields are kept, the e-mail and
+  subscription details are dropped). In `procurement/halfcheck.py` ZovoCard still decides; zzshu decides only when
+  ZovoCard could not answer (`detail.via = zzshu`), and on ZovoCard's `plan_not_quoted` zzshu's verdict is recorded as
+  `detail.shadow` while the refusal stands. ZovoCard read timeout 45 s -> 20 s, zzshu 15 s. `HalfCheck` moved to
+  `suppliers/base.py`; the zzshu mock answers the lookup. Tests: `test_halfcheck_standby.py` (fallback for timeout and
+  error with the order running at ZovoCard, zzshu refusals, both down / garbled / slow, no standby, another
+  tenant's zzshu never used, no fallback when the plan cannot run, shadow kept beside the refusal with no e-mail
+  stored or logged, other ZovoCard answers never ask zzshu, the verdict parser, the adapter).
+  **Next:** measure the shadow verdicts in production before touching the ZovoCard rule; PR7 `delivery_format_i18n`.
 - **2026-12-11 Batch 2 PR5: guests may run the half-price check (`feat/halfcheck-instant`, issue #131 §3, ADR-059).**
   `create_check` no longer refuses instant accounts (`half_check_register` is gone). An instant buyer pays a fresh
   `halfcheck` proof of work per check (verified before any budget is spent) and has extra budgets: 3 / 10 min and
