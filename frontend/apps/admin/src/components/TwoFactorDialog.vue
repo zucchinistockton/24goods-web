@@ -5,7 +5,7 @@
  */
 import { computed, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
-import { copyText, formatDateTime, type TwoFactorSetup, type TwoFactorStatus } from '@24goods/shared'
+import { copyText, formatDateTime, pickOtp, type TwoFactorSetup, type TwoFactorStatus } from '@24goods/shared'
 import { api } from '../api'
 import { toastError, toastOk } from '../ui'
 
@@ -54,7 +54,8 @@ async function begin() {
   if (out) setup.value = out
 }
 async function enable() {
-  const out = await run(() => api.twoFactor.enable({ code: code.value.trim() }))
+  // turning 2FA on takes a code only (no recovery code exists yet): a pasted one is tidied up
+  const out = await run(() => api.twoFactor.enable({ code: pickOtp(code.value) || code.value.trim() }))
   if (!out) return
   setup.value = null
   recovery.value = out.recovery_codes

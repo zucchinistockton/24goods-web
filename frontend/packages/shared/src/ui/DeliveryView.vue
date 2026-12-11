@@ -4,11 +4,12 @@
  * manual delivery text, "How to use" box, after-sales deadline and auto-confirm countdown.
  * Used by order detail, lookup and inline in chat. Revealed codes are held by the parent only.
  */
-import { computed, onBeforeUnmount, ref } from 'vue'
+import { computed, onBeforeUnmount, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import type { DeliveryInfo } from '../types'
 import { safeLinkUrl } from '../api/endpoints'
 import { cardsToText, daysLeft, downloadText, isExpired, splitCard } from '../delivery'
+import { isTwoFactorField, totpAvailable, totpCode, totpSecondsLeft, totpStep } from '../totp'
 import { formatCountdown, formatDateTime } from '../format'
 import { copyText } from '../util'
 import SafeHtml from './SafeHtml.vue'
@@ -86,6 +87,28 @@ async function copy(key: string, text: string) {
 }
 onBeforeUnmount(() => clearTimeout(copiedTimer))
 
+/** Owner 2026-12-11: a delivered authenticator secret shows its six digits here (computed on the
+ *  device, never sent anywhere), so buyers stop pasting the whole line into the site's 2FA box. */
+const canTotp = totpAvailable()
+const twofa = ref<{ key: string; secret: string; code: string; step: number } | null>(null)
+const totpLeft = computed(() => totpSecondsLeft(now.value))
+async function refreshTotp(key: string, secret: string) {
+  try {
+    const at = Date.now()
+    twofa.value = { key, secret, code: await totpCode(secret, at), step: totpStep(at) }
+  } catch {
+    twofa.value = null // a value that only looked like a secret: no code, no error to the buyer
+  }
+}
+function toggleTotp(key: string, secret: string) {
+  if (twofa.value?.key === key) twofa.value = null
+  else void refreshTotp(key, secret)
+}
+watch(now, (ms) => {
+  const open = twofa.value
+  if (open && totpStep(ms) !== open.step) void refreshTotp(open.key, open.secret)
+})
+
 function fieldLabel(f: { label: string; extra: boolean; index: number }): string {
   return f.label && !f.extra ? f.label : f.extra || f.index > 0 ? t('delivery.field', { n: f.index + 1 }) : ''
 }
@@ -106,20 +129,40 @@ function download() {
         <p v-if="!compact" class="dv-muted">{{ t('delivery.codesHint') }}</p>
         <div v-for="(fields, ci) in cards" :key="ci" class="dv-card">
           <div v-if="cards.length > 1" class="dv-card-n">{{ t('delivery.card', { n: ci + 1 }) }}</div>
-          <div v-for="f in fields" :key="f.index" class="dv-field">
-            <div class="dv-field-main">
-              <span v-if="fieldLabel(f)" class="dv-label">{{ fieldLabel(f) }}</span>
-              <code class="dv-code">{{ f.value }}</code>
+          <template v-for="f in fields" :key="f.index">
+            <div class="dv-field">
+              <div class="dv-field-main">
+                <span v-if="fieldLabel(f)" class="dv-label">{{ fieldLabel(f) }}</span>
+                <code class="dv-code">{{ f.value }}</code>
+              </div>
+              <button
+                v-if="canTotp && isTwoFactorField(f.label, f.value, fields.length)"
+                type="button"
+                class="dv-btn"
+                @click="toggleTotp(`${ci}-${f.index}`, f.value)"
+              >
+                {{ twofa?.key === `${ci}-${f.index}` ? t('delivery.totpHide') : t('delivery.totpGet') }}
+              </button>
+              <button
+                type="button"
+                class="dv-btn"
+                :aria-label="t('delivery.copyField', { label: fieldLabel(f) || t('delivery.codes') })"
+                @click="copy(`${ci}-${f.index}`, f.value)"
+              >
+                {{ copied === `${ci}-${f.index}` ? t('common.copied') : t('common.copy') }}
+              </button>
             </div>
-            <button
-              type="button"
-              class="dv-btn"
-              :aria-label="t('delivery.copyField', { label: fieldLabel(f) || t('delivery.codes') })"
-              @click="copy(`${ci}-${f.index}`, f.value)"
-            >
-              {{ copied === `${ci}-${f.index}` ? t('common.copied') : t('common.copy') }}
-            </button>
-          </div>
+            <div v-if="twofa?.key === `${ci}-${f.index}`" class="dv-totp">
+              <div class="dv-totp-row">
+                <code class="dv-totp-code">{{ twofa.code }}</code>
+                <span class="dv-totp-left" role="timer">{{ t('delivery.totpExpires', { s: totpLeft }) }}</span>
+                <button type="button" class="dv-btn" @click="copy(`totp-${ci}-${f.index}`, twofa.code)">
+                  {{ copied === `totp-${ci}-${f.index}` ? t('common.copied') : t('common.copy') }}
+                </button>
+              </div>
+              <p class="dv-muted dv-totp-steps">{{ t('delivery.totpSteps') }}</p>
+            </div>
+          </template>
         </div>
         <div class="dv-actions">
           <button type="button" class="dv-btn wide" @click="copy('all', cardsToText(codes))">
@@ -220,8 +263,35 @@ function download() {
   gap: 8px;
   min-height: 48px;
 }
-.dv-field + .dv-field {
+.dv-field + .dv-field,
+.dv-totp + .dv-field {
   border-top: 1px solid var(--c-line, #ececec);
+}
+.dv-totp {
+  border-top: 1px solid var(--c-line, #ececec);
+  padding: 8px 8px 10px 0;
+}
+.dv-totp-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-height: 44px;
+}
+.dv-totp-code {
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-size: 24px;
+  font-weight: 700;
+  letter-spacing: 3px;
+  user-select: all;
+}
+.dv-totp-left {
+  flex: 1;
+  font-size: 12px;
+  color: var(--c-muted, #6b6b6b);
+}
+.dv-totp-steps {
+  margin: 6px 0 0;
+  line-height: 18px;
 }
 .dv-field-main {
   flex: 1;

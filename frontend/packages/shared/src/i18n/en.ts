@@ -270,6 +270,11 @@ export default {
     card: 'Card {n}',
     field: 'Field {n}',
     copyField: 'Copy {label}',
+    totpGet: 'Get 2FA code',
+    totpHide: 'Hide 2FA code',
+    totpExpires: 'Changes in {s} s',
+    totpSteps:
+      'Sign in with the e-mail and password above, then type these 6 digits where the site asks for your authenticator code. They change every 30 seconds and are worked out on your own device.',
     copyAll: 'Copy all',
     copyAsText: 'Copy as text',
     download: 'Download .txt',

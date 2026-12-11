@@ -5,6 +5,7 @@
  */
 import { computed, nextTick, onMounted, ref } from 'vue'
 import { useI18n } from 'vue-i18n'
+import { pickOtp } from '@24goods/shared'
 
 const props = withDefaults(defineProps<{ busy?: boolean; allowRecovery?: boolean; submitLabel?: string }>(), {
   busy: false,
@@ -22,7 +23,9 @@ const ready = computed(() =>
 
 function onInput(e: Event) {
   const raw = (e.target as HTMLInputElement).value
-  value.value = recovery.value ? raw.slice(0, 16) : raw.replace(/\D/g, '').slice(0, 6)
+  // owner 2026-12-11: a pasted "Your code is 123456" (or a whole delivered credential line) must
+  // not become the first six digits it happens to contain
+  value.value = recovery.value ? raw.slice(0, 16) : pickOtp(raw)
   // six digits are a complete answer: send them without a second tap
   if (!recovery.value && value.value.length === 6 && !props.busy) emit('submit', value.value)
 }

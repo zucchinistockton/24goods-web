@@ -268,6 +268,11 @@ const zhCN: MessageSchema = {
     card: '第 {n} 张',
     field: '字段 {n}',
     copyField: '复制{label}',
+    totpGet: '获取 2FA 验证码',
+    totpHide: '隐藏 2FA 验证码',
+    totpExpires: '{s} 秒后更新',
+    totpSteps:
+      '先用上面的邮箱和密码登录，当网站要求输入验证器（Authenticator）动态码时，填入这 6 位数字。每 30 秒更新一次，验证码在你自己的设备上本地计算。',
     copyAll: '全部复制',
     copyAsText: '复制为文本',
     download: '下载 .txt',
