@@ -6,6 +6,10 @@ Update this file in every PR. Phases are defined in [review-v2.md §8](review-v2
 
 **Hand-off 2026-11-18 (after PR #49; the owner's order #29 → #30 → #31 is done on the demo). START HERE.**
 
+- **2026-12-11 flaky redemption log-budget tests fixed (`test/redeem-log-budget-clock`, test only).** The budget is a
+  fixed 60 s window (`ratelimit.hit`), so 40 requests that crossed a minute boundary got two budgets (CI saw 39 rows
+  instead of 30). Both log-budget tests in `test_redeem_admin.py` now pin the limiter clock to mid-window, the same
+  pattern as `test_chat.py` and `test_commerce_v5.py`. No application change.
 - **2026-12-11 Batch 1 deployed to production (`8583b06`: #135 Redis ACL, #136 reconciler, #137 held-order exits,
   #138 deploy history / log trim / disk alert) (`docs/batch1-closeout`).** Demo first (dev box, `/opt/24goods-demo`,
   was `4fb8db2` / #78): backup, ACL runbook rehearsed (SET / MGET / DEL on `rl:proc:*` ok, other keys `NOPERM`),
