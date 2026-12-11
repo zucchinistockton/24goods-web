@@ -138,16 +138,18 @@ async def test_ineligible_account_is_refused_before_payment(env, hp):
     session = gpt_session(new_marker())
     r = await _check(buyer, hp, session)
     chk = r.json()
-    # the buyer gets a coarse reason only: no account detail, no quote (no oracle); staff keep
-    # the vendor's reason in the row
-    assert chk["status"] == "ineligible" and chk["reason"] == "not_eligible"
+    # ADR-068: a MISSING quote is not a verdict on the account. With no other source configured
+    # here (no zzshu standby, no ChatGPT client) nothing settles it, so the check is unavailable -
+    # never "not eligible" - and the buyer still cannot order (fail closed). The chain itself is
+    # tested in test_halfcheck_standby.py.
+    assert chk["status"] == "unavailable" and chk["reason"] == "check_unavailable"
     assert chk["account"] is None and chk["quote"] is None
-    assert (await _status(env, chk["id"]))[:2] == ("ineligible", "plan_not_quoted")
+    assert (await _status(env, chk["id"]))[:2] == ("unavailable", "plan_not_quoted")
     assert chk["usable"] is False
     r = await _order(buyer, hp, session, chk["id"])
     assert r.status_code == 422 and r.json()["error"]["code"] == "half_check_invalid"
     assert await env.scalar("SELECT count(*) FROM orders") == 0
-    # an active subscription / a quote_error / a blocking reason are refusals as well
+    # an active subscription / a quote_error / a blocking reason ARE refusals of the account
     for over, reason in (
         ({"subscription_has_active": True}, "subscription_active"),
         ({"blocking_reason": "cooling_down"}, "preflight_blocked"),
@@ -469,7 +471,9 @@ async def test_vendor_enforces_half_price_at_execution_and_we_refuse_without_a_c
     await admin.post(
         f"{API}/admin/procurement/half-checks/{chk['id']}/decision", json={"approve": True}
     )
-    vendor.direct_half_eligible = False  # staff approved, the vendor does not quote it anyway
+    # staff approved, but the vendor's preflight now reports a live subscription on the account:
+    # an account-level refusal (ADR-068 keeps these final) before any order or charge
+    vendor.preflight_over = {"subscription_has_active": True}
     await pay_order(env, buyer, order)
     await env.drain()
     await hp.run()

@@ -7,11 +7,15 @@ the session is logged, stored in ``detail`` or returned.
 
 Methods (owner setting ``half_price_check``, stored on the row at creation):
 
-* ``vendor_preflight``: the supplier's preflight (``ZovoCardSupplier.half_price_check``), with the
-  zzshu subscription lookup as fallback and shadow (ADR-060, :func:`_via_preflight`).
+* ``vendor_preflight``: the chain of ADR-068 (:func:`_via_preflight`) — the supplier's preflight
+  (``ZovoCardSupplier.half_price_check``), then zzshu's subscription lookup, then ChatGPT's own
+  promotion list, stopping at the first source that settles the question.
 * ``chatgpt_direct``: :mod:`app.procurement.chatgpt_check` (plain read of the buyer's own account
   check; rate limited per buyer and globally; ``unavailable`` when ChatGPT refuses).
 * ``manual``: never reaches this module (staff decide in the console).
+
+:func:`diagnose` is the staff tool of the same sources (Procurement -> Regions -> Half-price check):
+one pasted session, every source asked once, every answer reported, nothing stored.
 """
 
 from __future__ import annotations
@@ -44,6 +48,10 @@ MAX_AGE = timedelta(minutes=15)  # a sealed session older than this is wiped, ne
 PER_BUYER = (3, 600)  # chatgpt_direct reads per buyer per 10 minutes
 DEDUP_TTL = timedelta(hours=6)  # the same session token is not re-read from ChatGPT within this
 GLOBAL = (60, 3600)  # chatgpt_direct reads per hour PER TENANT (the egress IP is shared)
+# ADR-068: ChatGPT reads a buyer may cause per hour as the LAST step of the vendor_preflight chain,
+# on top of PER_BUYER / GLOBAL. ``app_procurement`` cannot read ``users`` (no grant), so the API's
+# 24 h account-age gate cannot be mirrored here: this budget is the bound on the escalation.
+ESCALATE = (2, 3600)
 
 
 @dataclass(frozen=True)
@@ -247,6 +255,14 @@ async def _via_zovocard(
     return _outcome_of(res)
 
 
+# A "no" that ONE source cannot settle (ADR-068, owner 2026-12-11): ZovoCard did not PRICE the
+# half-price plan (``plan_not_quoted`` / ``no_quotes``), or zzshu's lookup says the account has no
+# half-price promotion. An account ChatGPT itself lists the 50 % ``plus`` campaign for came back
+# like this from both vendors, so such an answer never refuses a buyer on its own: the next source
+# is asked, and if none settles it the check is ``unavailable`` (staff see every answer).
+SOFT_NO = frozenset({"plan_not_quoted", "no_quotes", "no_half_price_promo"})
+
+
 def _outcome_of(res: HalfCheck) -> Outcome:
     detail = {
         "quote": _quote_view(res.quote),
@@ -257,6 +273,9 @@ def _outcome_of(res: HalfCheck) -> Outcome:
         return Outcome("passed", "", detail, res.account_mask)
     if res.status == "ineligible":
         return Outcome("ineligible", res.reason or "not_eligible", detail, res.account_mask)
+    if res.status == "unavailable" and res.reason in SOFT_NO:
+        # ADR-068: what the vendor DID say (its quote map, the account's plan) is what staff read
+        return Outcome(res.status, res.reason, detail, res.account_mask)
     return Outcome(res.status, res.reason, None)
 
 
@@ -326,38 +345,88 @@ async def _via_standby(
     return _outcome_of(res)
 
 
+def _decisive(out: Outcome) -> bool:
+    """Does this answer settle the question? A pass, a dead session, or a refusal that describes
+    the ACCOUNT (an active or recovering subscription, a vendor block) does. A :data:`SOFT_NO`
+    does not: it says the source did not price or did not list the offer, which the next source
+    may contradict."""
+    if out.status in ("passed", "session_invalid"):
+        return True
+    return out.status == "ineligible" and out.reason not in SOFT_NO
+
+
+def _settle(asked: list[tuple[str, Outcome]]) -> Outcome:
+    """The outcome of the chain: the first source that settled it, else ``unavailable``. Every
+    source's answer is kept in ``detail['asked']`` (status and machine reason only) so staff can
+    see who said what; the buyer is told the coarse status only."""
+    seen = [{"supplier": n, "status": o.status, "reason": o.reason} for n, o in asked]
+    mask = next((o.account_mask for _n, o in asked if o.account_mask), None)
+    for i, (name, out) in enumerate(asked):
+        if not _decisive(out):
+            continue
+        detail: dict[str, Any] = {**(out.detail or {}), "asked": seen}
+        if i:  # not the primary: name the source that settled it and what the primary had said
+            detail["via"] = name
+            detail["primary"] = asked[0][1].reason
+        return replace(out, detail=detail, account_mask=out.account_mask or mask)
+    # nobody settled it: "unavailable" with what the FIRST source said, never "not eligible" on a
+    # soft no alone (ADR-068); ``asked`` carries what the others said
+    first = asked[0][1] if asked else Outcome("unavailable", "no_source")
+    return Outcome("unavailable", first.reason, {"asked": seen}, mask)
+
+
+async def _escalate_chatgpt(
+    ctx: ProcurementContext, tenant_id: uuid.UUID, row: Any, credential: str
+) -> Outcome | None:
+    """ChatGPT's own promotion list, the LAST word of the chain (ADR-068): it is the account's own
+    offer, so it settles what the resellers could not. Asked only when no vendor settled the
+    question, at most :data:`ESCALATE` times per buyer per hour on top of the method's own per
+    buyer / per tenant budgets, and only where the worker configured a client (a deployment or a
+    test without one never escalates and never reaches out)."""
+    if row.vendor_product != "gpt" or ctx.chatgpt_http is None:
+        return None
+    ok, _ = await hit(ctx.redis, "proc:halfcheck-esc", f"{tenant_id}:{row.user_id}", *ESCALATE)
+    if not ok:
+        return Outcome("unavailable", "rate_limited")
+    try:
+        return await _via_chatgpt(ctx, tenant_id, row, credential)
+    except Exception as exc:  # the exception text is not logged (it could quote the answer)
+        log.warning("half-check escalation failed error=%s", type(exc).__name__)
+        return Outcome("unavailable", "escalation_failed")
+
+
 async def _via_preflight(
     ctx: ProcurementContext, tenant_id: uuid.UUID, row: Any, credential: str
 ) -> Outcome:
-    """The ZovoCard preflight decides (the order runs there and it enforces the plan once more).
-    Owner decision 2026-12-10 (ADR-060), zzshu's read-only lookup:
+    """Ask the sources in order and stop at the first one that settles it (ADR-068, owner
+    2026-12-11; it replaces the fallback + shadow of ADR-060):
 
-    * **fallback**: decides only when ZovoCard could not answer (timeout, vendor / transport error);
-    * **shadow**: when ZovoCard does not quote the half-price plan (``plan_not_quoted``), zzshu's
-      verdict is recorded beside the refusal for comparison, and the refusal stands.
+    #. **ZovoCard's preflight** — the order runs there and it enforces the plan once more;
+    #. **zzshu's read-only lookup** — when ZovoCard could not answer, or only said it does not
+       price the plan (unless the refusal is one no other source can cure, :data:`NO_FALLBACK`);
+    #. **ChatGPT's account check** — when neither reseller settled it.
 
-    Any other ZovoCard answer is final and zzshu is not asked."""
+    A vendor block (active / recovering subscription, ``purchase_not_yet``, ``quote_error``) is
+    still final at the first source that says it, and zzshu / ChatGPT are not asked."""
+    asked: list[tuple[str, Outcome]] = []
     out = await _via_zovocard(ctx, tenant_id, row, credential)
-    if out.status == "unavailable" and out.reason not in NO_FALLBACK:
-        alt = await _via_standby(ctx, tenant_id, row, credential)
-        if alt is None:
-            return out
-        if alt.status == "unavailable":
-            return replace(out, detail={"standby": {"status": alt.status, "reason": alt.reason}})
-        log.info(
-            "half-check fallback primary=%s standby=%s reason=%s",
-            out.reason,
-            alt.status,
-            alt.reason,
-        )
-        return replace(alt, detail={**(alt.detail or {}), "via": "zzshu", "primary": out.reason})
-    if out.status == "ineligible" and out.reason == "plan_not_quoted":
+    asked.append(("zovocard", out))
+    if not _decisive(out) and out.reason not in NO_FALLBACK:
         alt = await _via_standby(ctx, tenant_id, row, credential)
         if alt is not None:
-            log.info("half-check shadow primary=plan_not_quoted standby=%s", alt.status)
-            shadow = {"supplier": "zzshu", "status": alt.status, "reason": alt.reason}
-            return replace(out, detail={**(out.detail or {}), "shadow": shadow})
-    return out
+            asked.append(("zzshu", alt))
+        if not any(_decisive(o) for _n, o in asked):
+            third = await _escalate_chatgpt(ctx, tenant_id, row, credential)
+            if third is not None:
+                asked.append(("chatgpt", third))
+    settled = _settle(asked)
+    log.info(
+        "half-check chain [%s] -> %s/%s",
+        " ".join(f"{n}:{o.status}:{o.reason or '-'}" for n, o in asked),
+        settled.status,
+        settled.reason or "-",
+    )
+    return settled
 
 
 def _token_hash(ctx: ProcurementContext, tenant_id: uuid.UUID, token: str) -> str:
@@ -515,6 +584,80 @@ async def run_check(ctx: ProcurementContext, tenant_id: uuid.UUID, check_id: uui
         out.reason,
     )
     return out
+
+
+AAD_DIAG = "halfdiag:"  # namespace of a staff diagnostic seal (no check row, no order)
+
+
+@dataclass(frozen=True)
+class DiagTarget:
+    """What a diagnostic is run for: the fields the sources read off a check row."""
+
+    user_id: uuid.UUID  # the admin (their own per-buyer ChatGPT budget is spent)
+    product_id: uuid.UUID
+    variant_id: uuid.UUID | None
+    vendor_product: str
+    plan: str
+    country: str | None
+
+
+def _provider_view(name: str, out: Outcome) -> dict[str, Any]:
+    d = out.detail or {}
+    return {
+        "supplier": name,
+        "status": out.status,
+        "reason": out.reason,
+        "quote": d.get("quote"),
+        "current_plan": d.get("current_plan"),
+        "promotions": list(d.get("promotions") or []),
+        "plan_type": d.get("plan_type"),
+        "campaigns": list(d.get("campaigns") or []),
+    }
+
+
+async def diagnose(
+    ctx: ProcurementContext, tenant_id: uuid.UUID, target: DiagTarget, nonce: uuid.UUID, blob: bytes
+) -> dict[str, Any]:
+    """Staff diagnostic (ADR-068, owner 2026-12-11): ask EVERY source about one pasted session and
+    report all of their answers plus the verdict the buyer's check would reach now.
+
+    Opens the session in memory for this one call (AAD ``halfdiag:<nonce>``), stores nothing, keeps
+    nothing: only each source's status / machine reason, the quote, the account's plan and the
+    masked account come back. The ChatGPT read is budgeted and de-duplicated exactly like a
+    buyer's (one session is read from ChatGPT once per 6 h), so a diagnostic cannot be used to poll
+    an account."""
+    if ctx.cred_opener is None:
+        return {"error": "not_configured", "providers": [], "verdict": None}
+    credential = ctx.cred_opener.open(blob, tenant_id=str(tenant_id), order_id=f"{AAD_DIAG}{nonce}")
+    asked: list[tuple[str, Outcome]] = []
+    try:
+        try:
+            validate_credential(target.vendor_product, credential)
+        except CredentialError as exc:
+            return {"error": f"session_{exc.code}", "providers": [], "verdict": None}
+        asked.append(("zovocard", await _via_zovocard(ctx, tenant_id, target, credential)))
+        alt = await _via_standby(ctx, tenant_id, target, credential)
+        asked.append(("zzshu", alt if alt is not None else Outcome("unavailable", "no_standby")))
+        if ctx.chatgpt_http is None:
+            asked.append(("chatgpt", Outcome("unavailable", "not_configured")))
+        else:
+            asked.append(("chatgpt", await _via_chatgpt(ctx, tenant_id, target, credential)))
+    finally:
+        credential = ""
+    settled = _settle(asked)
+    log.info(
+        "half-check diagnose [%s] -> %s/%s",
+        " ".join(f"{n}:{o.status}:{o.reason or '-'}" for n, o in asked),
+        settled.status,
+        settled.reason or "-",
+    )
+    return {
+        "plan": target.plan,
+        "country": target.country,
+        "account": settled.account_mask,
+        "verdict": {"status": settled.status, "reason": settled.reason},
+        "providers": [_provider_view(n, o) for n, o in asked],
+    }
 
 
 async def wipe_stale(ctx: ProcurementContext) -> int:

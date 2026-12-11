@@ -158,6 +158,47 @@ def create_procurement_app(ctx: ProcurementContext) -> Starlette:
             return _err(404, "not_found", "Check not found")
         return JSONResponse({"status": out.status, "reason": out.reason}, headers=NO_STORE)
 
+    async def half_diagnose(request: Request) -> JSONResponse:
+        """``POST /internal/half-diagnose {"tenant_id", "user_id", "product_id", "variant_id",
+        "vendor_product", "plan", "country", "nonce", "blob"}``: the staff diagnostic of ADR-068.
+        ``blob`` is the session sealed for this one call (AAD ``halfdiag:<nonce>``); every source is
+        asked and all of their answers come back. Nothing is stored."""
+        if not _token_ok(request):
+            return _err(401, "unauthorized", "Bad internal token")
+        body = await request.body()
+        if len(body) > MAX_PREFLIGHT_BODY:
+            return _err(422, "validation", "body too large")
+        try:
+            data = json.loads(body)
+            tenant_id = uuid.UUID(str(data["tenant_id"]))
+            target = halfcheck.DiagTarget(
+                user_id=uuid.UUID(str(data["user_id"])),
+                product_id=uuid.UUID(str(data["product_id"])),
+                variant_id=uuid.UUID(str(data["variant_id"])) if data.get("variant_id") else None,
+                vendor_product=str(data["vendor_product"]),
+                plan=str(data["plan"]),
+                country=str(data["country"]) if data.get("country") else None,
+            )
+            nonce = uuid.UUID(str(data["nonce"]))
+            blob = base64.b64decode(str(data["blob"]), validate=True)
+        except (ValueError, KeyError, TypeError, binascii.Error):
+            return _err(422, "validation", "tenant_id, the target, nonce and blob are required")
+        finally:
+            body = b""
+        if target.vendor_product not in ("gpt", "claude", "grok"):
+            return _err(422, "validation", "unknown product")
+        allowed, reset = await hit(ctx.redis, "proc:half-diag", str(tenant_id), 20, 600)
+        if not allowed:
+            return _err(429, "rate_limited", "Too many checks", {"Retry-After": str(reset)})
+        try:
+            out = await halfcheck.diagnose(ctx, tenant_id, target, nonce, blob)
+        except Exception as exc:  # never a 500 with detail: the body held a session
+            log.warning("half-diagnose failed error=%s", type(exc).__name__)
+            return _err(502, "supplier_unavailable", "The sources could not be read")
+        finally:
+            blob = b""
+        return JSONResponse(out, headers=NO_STORE)
+
     async def direct_preflight(request: Request) -> JSONResponse:
         """``POST /internal/direct-preflight {"tenant_id", "product_id", "variant_id", "nonce",
         "blob"}``: the account pre-check before payment (review-v12 §24). ``blob`` is the sealed
@@ -450,6 +491,7 @@ def create_procurement_app(ctx: ProcurementContext) -> Starlette:
             Route("/internal/sms/next", sms_next, methods=["POST"]),
             Route("/internal/regions", regions, methods=["POST"]),
             Route("/internal/half-check", half_check, methods=["POST"]),
+            Route("/internal/half-diagnose", half_diagnose, methods=["POST"]),
             Route("/internal/direct-preflight", direct_preflight, methods=["POST"]),
             Route("/internal/support-session", support_read, methods=["POST"]),
             Route("/healthz", healthz),

@@ -374,14 +374,24 @@ def _promotions(raw: Any) -> tuple[str, ...]:
     return tuple(out[:8])
 
 
+# ADR-068: the vendor answered about the PRICE, not about the account
+NOT_PRICED = frozenset({"plan_not_quoted", "no_quotes"})
+
+
 def half_eligibility(
     pf: Preflight, plan: str, now: datetime, *, quotes_optional: bool = False
 ) -> tuple[bool, str]:
     """Is the account eligible for a half-price plan, from the vendor's preflight (the same fields
     the engine's own gate reads, so the check and the execution agree): not blocked, not waiting
-    for ``can_purchase_at``, no active / recovering subscription, no ``quote_error``, and a quote
-    for the half-price key itself (the vendor quotes it only to an eligible account) [I].
-    ``quotes_optional``: the vendor's REAL sandbox never quotes (``quotes: null``) [V]."""
+    for ``can_purchase_at``, no active / recovering subscription and no ``quote_error``.
+
+    ADR-068 (owner 2026-12-11): a MISSING quote for the half-price key is no longer a refusal of
+    its own. "The vendor quotes that key only to an eligible account" was an inference, and an
+    account ChatGPT itself lists the 50 % ``plus`` campaign for came back with no such quote. The
+    reasons ``plan_not_quoted`` (other plans quoted, not this one) and ``no_quotes`` (nothing
+    quoted at all) say "the vendor did not price it", and the caller asks another source instead of
+    telling the buyer "not eligible". ``quotes_optional``: the vendor's REAL sandbox never quotes
+    (``quotes: null``) and is taken as a pass [V]."""
     if pf.blocking_reason:
         return False, "preflight_blocked"
     if pf.can_purchase_at is not None and pf.can_purchase_at > now:
@@ -393,7 +403,7 @@ def half_eligibility(
     if pf.quote_error:
         return False, "quote_error"
     if plan not in pf.quotes and not (quotes_optional and not pf.quotes):
-        return False, "plan_not_quoted"
+        return False, "plan_not_quoted" if pf.quotes else "no_quotes"
     return True, ""
 
 

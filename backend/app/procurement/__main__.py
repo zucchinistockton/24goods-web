@@ -27,11 +27,13 @@ log = logging.getLogger("app.procurement")
 
 
 async def _serve(settings: ProcurementSettings) -> None:
+    import httpx
     import uvicorn
 
     from app.core.db import make_engine, make_sessionmaker
     from app.core.memtrim import trim
     from app.core.redis import make_redis
+    from app.procurement import chatgpt_check
     from app.procurement.context import ProcurementContext
     from app.procurement.credopen import load_credential_opener
     from app.procurement.engine import run_engine
@@ -58,6 +60,12 @@ async def _serve(settings: ProcurementSettings) -> None:
         log.warning("no session private key: upstream_direct jobs cannot run")
     engine = make_engine(settings.procurement_database_url, pool_size=3, max_overflow=2)
     redis = make_redis(settings.redis_url)
+    # the ChatGPT account-check client (ADR-068): plain httpx, no proxy, no environment trust, no
+    # redirects. Its presence is also the switch of the escalation step: a deployment without one
+    # never reaches out to ChatGPT from the ``vendor_preflight`` chain.
+    chatgpt_http = httpx.AsyncClient(
+        timeout=chatgpt_check.TIMEOUT_S, trust_env=False, follow_redirects=False
+    )
     ctx = ProcurementContext(
         settings,
         make_sessionmaker(engine),
@@ -65,6 +73,7 @@ async def _serve(settings: ProcurementSettings) -> None:
         environ=os.environ,
         sealer=sealer,
         cred_opener=cred_opener,
+        chatgpt_http=chatgpt_http,
     )
     stop = asyncio.Event()
     loop_task = asyncio.create_task(run_loop(ctx, stop), name="supplier-health")
@@ -140,6 +149,8 @@ async def _serve(settings: ProcurementSettings) -> None:
         for sup in ctx.suppliers.values():
             with contextlib.suppress(Exception):
                 await sup.aclose()
+        with contextlib.suppress(Exception):
+            await chatgpt_http.aclose()
         await redis.aclose()
         await engine.dispose()
 

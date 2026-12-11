@@ -922,6 +922,8 @@ address (carrier NAT, an office) hosts at most 3 guest checks per 10 minutes; re
 
 ### ADR-060: zzshu subscription lookup as fallback and shadow of the half-price preflight (issue #131, 2026-12-11)
 
+**Superseded by ADR-068** (owner 2026-12-11): the fallback + shadow became a chain of all three sources.
+
 **Context.** The `vendor_preflight` half-price check reads ZovoCard's direct preflight: an account is eligible when
 the preflight quotes the `*_half` plan (an inference, never confirmed by the vendor). In production the preflight
 once quoted nothing for a free account (`plan_not_quoted`, possibly a false negative) and once hung for 40 s
@@ -1140,3 +1142,62 @@ cost of a card slot per order for the hold (vmcardio counts open cards: `vmcardi
 room, and the hold is a setting if slots run short). A frozen card is never picked as a funding card and never
 swept by ADR-049: both paths require `ACTIVE`. Rollback: set the hold to 0 (the engine deletes the held cards on
 the next pass) or revert the commit and run `0047` down.
+
+### ADR-068: the half-price check asks every source and stops at the first that settles it (owner 2026-12-11)
+
+**Context.** The owner reported a ChatGPT session the store refused ("not eligible for the half-price plan") although
+both resellers show it as eligible in their own tools. A read-only probe of that very session settled the facts:
+ChatGPT's own account check answers `plan_type: free`, `is_free: true`, `campaigns: [{plus, discount: 50}]`, so our
+`chatgpt_direct` method says ELIGIBLE, while production's `vendor_preflight` method refused it with
+`plan_not_quoted`. That refusal came from one inference in `half_eligibility`: "the vendor quotes the `*_half` key
+only to an eligible account" (ADR-060 calls it `[I]`). It is wrong — or at least not a verdict on the account — and
+it was wired as a final refusal, with zzshu's contradicting answer only recorded beside it (ADR-060's "shadow").
+`lookup_verdict` also compared zzshu's flag with `==` against `有资格` / `无资格`, so any wording around the flag
+("有资格（5折）") read as "cannot tell". The same inference also gated the ENGINE's execution of a half-price order.
+
+**Decision (owner 2026-12-11: fix the logic and give staff a tool).**
+- **A missing price is not a verdict.** `half_eligibility` returns `plan_not_quoted` (other plans quoted, not this
+  one) or the new `no_quotes` (nothing quoted at all), and the adapter reports them as **`unavailable`**, not
+  `ineligible` (`zovocard/direct.py: NOT_PRICED`).
+- **A chain, in order, stopping at the first source that SETTLES it** (`_via_preflight`, replacing ADR-060's
+  fallback + shadow): ZovoCard's preflight → zzshu's read-only lookup → ChatGPT's own promotion list.
+  - **Settles it:** a pass, a rejected session, or a refusal that describes the ACCOUNT (active or recovering
+    subscription, `purchase_not_yet`, a blocking reason, `quote_error`). The remaining sources are not asked.
+  - **Does not settle it (`SOFT_NO`):** `plan_not_quoted`, `no_quotes`, zzshu's `no_half_price_promo` — "I did not
+    price it" / "my list has no such offer". The next source is asked.
+  - **Nothing settled it → `unavailable`** with the first source's reason, never "not eligible" on a soft no alone.
+    The buyer sees the coarse `check_unavailable` and can try again; staff see every answer.
+  - **No chain at all** when the order could not run at ZovoCard anyway (`NO_FALLBACK`: `no_source`,
+    `not_configured`, `not_supported`, `invalid_offer`).
+- **Every answer is recorded.** `detail['asked']` = `[{supplier, status, reason}]` in the order asked, plus `via` and
+  `primary` when a later source settled it. One log line per check: `half-check chain [...] -> status/reason`.
+- **ChatGPT as the last step.** Its campaign list is the account's own offer, so it settles what the resellers could
+  not. It is budgeted: `ESCALATE` = 2 per buyer per hour on top of the method's `PER_BUYER` (3 / 10 min) and
+  `GLOBAL` (60 / h per tenant) and the 6 h per-session dedup cache. `app_procurement` has no grant on `users`, so
+  the API's 24 h account-age gate of `chatgpt_direct` cannot be mirrored here; this budget is the bound instead.
+  The step runs only where a ChatGPT client is configured on the procurement context (`__main__` sets one in
+  production), so a test or a deployment without one never reaches out. The shared client's cookie jar is cleared
+  after every read: ChatGPT sets its own cookies and they must not link one account's read to the next.
+- **zzshu's flag is matched inside the vendor's wording** (`in`, not `==`); the two words never contain each other,
+  so neither can be read as the other.
+- **The execution gate follows.** The engine no longer refuses a half-price order because the preflight did not
+  price the key (`half_price_ineligible` now needs an account-level reason). The vendor enforces the offer on the
+  key we ask for and refuses before any charge `[I]`, and a clean pre-charge refusal still fails over to the
+  standby source (ADR-054).
+- **Staff tool: Procurement → Regions → "Half-price check (diagnostic)".**
+  `POST /admin/procurement/half-checks/diagnose` (platform admin, 10/h): paste one session, every source is asked once, and the page shows each source's status,
+  machine reason, quote, plan and promotions, the verdict a buyer would get now, and the session's own details
+  (masked account, plan type, token expiry). The session is validated and sealed to the procurement key at once and
+  opened only by procurement (`POST /internal/half-diagnose`, AAD `halfdiag:<nonce>`); no check row is created and
+  nothing about the session is stored or audited (the audit row keeps the masked account, the plan and the three
+  verdicts). The ChatGPT read is budgeted and de-duplicated like a buyer's, so one session answers once per 6 h —
+  which is also the owner's rule: use a session once, do not poll the vendors.
+
+**Consequences.** An account the resellers do not price but ChatGPT offers the campaign to can buy the half-price
+plan, and a disagreement between the sources is visible instead of silent. The cost is a wider door: a check can
+now pass on zzshu's or ChatGPT's word while ZovoCard — which executes the order — never priced it, so the order may
+be refused at execution (no charge: the job goes to the standby source, else to staff with the refund path open).
+A pass has never been a promise and is not one now. The second line of defence that remains at execution is the
+vendor's own enforcement of the `*_half` key plus the account-level preflight gate; the quote-map inference is gone
+from both sides. Rollback: revert the commit (no migration, no setting), or set the check method to `manual` in
+Regions to have staff decide while the sources disagree.

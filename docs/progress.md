@@ -6,6 +6,22 @@ Update this file in every PR. Phases are defined in [review-v2.md §8](review-v2
 
 **Hand-off 2026-11-18 (after PR #49; the owner's order #29 → #30 → #31 is done on the demo). START HERE.**
 
+- **2026-12-11 Round 2 PR3: the half-price check asks every source (`fix/half-price-eligibility`, owner
+  2026-12-11, ADR-068).** The owner's session that both resellers call eligible was refused by the store: the
+  check treated "ZovoCard did not quote the `*_half` key" as "the account is not eligible" (an inference of
+  ADR-060) and recorded zzshu's contradicting answer beside the refusal. Now a missing price is `unavailable`,
+  not `ineligible` (`plan_not_quoted` / new `no_quotes`), and the check asks ZovoCard -> zzshu -> ChatGPT's own
+  promotion list, stopping at the first source that settles it (a pass, a rejected session, or an account-level
+  refusal); a soft no never refuses a buyer alone, and an undecided check is `unavailable`. Every answer is kept
+  in `detail['asked']`. The ChatGPT step is bounded (2 per buyer per hour, on top of 3/10 min per buyer, 60/h per
+  tenant and the 6 h per-session dedup) and runs only where a client is configured (`__main__` now sets one).
+  zzshu's flag is matched inside the vendor's wording. The engine's execution gate stops refusing a plan the
+  preflight did not price (the vendor enforces the key itself, before any charge). New staff tool: Procurement ->
+  Regions -> "Half-price check (diagnostic)" (`POST /admin/procurement/half-checks/diagnose` ->
+  `/internal/half-diagnose`): one pasted session, every source's own answer, the verdict a buyer would get, the
+  session's masked account / plan / expiry; no row, nothing stored, use one session once.
+  **Next:** deploy with the batch, then run one live half-price order end to end (a pass is not a promise: the
+  vendor can still refuse at execution, which now fails over to the standby source).
 - **2026-12-11 Round 2 PR2: a used dedicated card is frozen, not deleted (`feat/dedicated-card-hold`, owner
   2026-12-11, ADR-066, migration 0047).** The dedicated card of a zzshu order is refunded and FROZEN when the
   order ends (ZovoCard `/cards/freeze`, vmcardio `/v2/freezeCard`), so it refuses later charges while a late
