@@ -240,11 +240,13 @@ export function createBuyerApi(c: ApiClient) {
     halfChecks: {
       required: (product_id: string, variant_id?: string | null) =>
         c.get<HalfCheckRequired>('/half-checks/required', { product_id, ...(variant_id ? { variant_id } : {}) }),
-      create: (product_id: string, variant_id?: string | null, session?: string | null) =>
+      /** `pow`: an instant (guest) buyer solves a `halfcheck` proof of work for every check (issue #131). */
+      create: (product_id: string, variant_id?: string | null, session?: string | null, pow?: PowSolution | null) =>
         c.post<HalfCheck>('/half-checks', {
           product_id,
           ...(variant_id ? { variant_id } : {}),
           ...(session ? { session } : {}),
+          ...(pow ? { pow } : {}),
         }),
     },
     orders: {

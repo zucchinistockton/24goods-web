@@ -28,7 +28,7 @@ from redis.asyncio import Redis
 from app.core.config import Settings
 from app.core.errors import ApiError
 
-SCOPES = ("instant", "register", "lookup", "login")
+SCOPES = ("instant", "register", "lookup", "login", "halfcheck")
 _NONCE = re.compile(r"^[0-9]{1,16}$")
 _CHALLENGE = re.compile(r"^v1\.[a-z]{3,10}\.[0-9]{1,2}\.[0-9]{10,12}\.[0-9a-f]{16}\.[0-9a-f]{32}$")
 

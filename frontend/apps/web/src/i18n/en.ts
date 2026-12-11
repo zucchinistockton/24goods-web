@@ -253,7 +253,6 @@ export default {
     retry: 'Try again',
     close: 'Close',
     account: 'Account: {a}',
-    registerFirst: 'Half-price plans need a registered account. Sign in or secure your account with an e-mail first.',
     confirmManual: 'I understand that the team confirms my eligibility after I pay, and I am refunded in full if it is declined.',
     status: {
       passed: 'Your account is eligible for this plan.',

@@ -6,6 +6,14 @@ Update this file in every PR. Phases are defined in [review-v2.md §8](review-v2
 
 **Hand-off 2026-11-18 (after PR #49; the owner's order #29 → #30 → #31 is done on the demo). START HERE.**
 
+- **2026-12-11 Batch 2 PR5: guests may run the half-price check (`feat/halfcheck-instant`, issue #131 §3, ADR-059).**
+  `create_check` no longer refuses instant accounts (`half_check_register` is gone). An instant buyer pays a fresh
+  `halfcheck` proof of work per check (verified before any budget is spent) and has extra budgets: 3 / 10 min and
+  10 / day per address, 30 / day per /24 (/48) network. Registered buyers are unchanged. Storefront: a guest buying a
+  half-price plan gets an instant account, then the check sheet (proof of work with progress), then the order; no
+  login redirect. `chatgpt_direct` keeps its 24 h account-age rule (production uses `vendor_preflight`). Tests: proof
+  required / wrong scope / single use, the guest buys, the shared address budget, registered buyers unaffected.
+  **Next in Batch 2:** PR6 zzshu `subscription-lookup` fallback + shadow verdict; PR7 `delivery_format_i18n`.
 - **2026-12-11 flaky redemption log-budget tests fixed (`test/redeem-log-budget-clock`, test only).** The budget is a
   fixed 60 s window (`ratelimit.hit`), so 40 requests that crossed a minute boundary got two budgets (CI saw 39 rows
   instead of 30). Both log-budget tests in `test_redeem_admin.py` now pin the limiter clock to mid-window, the same

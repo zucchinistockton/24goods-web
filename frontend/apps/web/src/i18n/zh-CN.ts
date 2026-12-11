@@ -253,7 +253,6 @@ const zhCN: WebMessages = {
     retry: '重试',
     close: '关闭',
     account: '账号：{a}',
-    registerFirst: '半价套餐需要注册账号。请先登录，或绑定邮箱以保护您的账号。',
     confirmManual: '我了解：付款后由团队确认我的资格，如未通过将全额退款。',
     status: {
       passed: '您的账号符合该套餐的资格。',

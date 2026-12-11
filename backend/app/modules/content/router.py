@@ -84,7 +84,7 @@ async def payment_channels(
 @router.get("/pow/challenge")
 async def pow_challenge(
     request: Request,
-    scope: Literal["instant", "register", "lookup", "login"] = Query(...),
+    scope: Literal["instant", "register", "lookup", "login", "halfcheck"] = Query(...),
     res: Resources = Depends(get_res),
 ) -> JSONResponse:
     await enforce(res.redis, "pow:challenge", client_ip(request) or "-", 60, 60)

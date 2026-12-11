@@ -117,7 +117,6 @@ export default {
     half_check_unavailable: 'The eligibility check is unavailable right now. Please try again later.',
     half_check_refused: 'Half-price eligibility was declined for this order',
     variant_options_taken: 'A variant with this plan and region already exists',
-    half_check_register: 'Create an account (not a guest one) to check half-price eligibility',
     half_check_manual_limit: 'You already have open checks waiting. Finish or wait for them first.',
     half_check_account_mismatch: 'The account you connected is not the account that was checked. Check again.',
     half_check_qty: 'The half-price plan is sold one unit per order',

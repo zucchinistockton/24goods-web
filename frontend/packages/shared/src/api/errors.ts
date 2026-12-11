@@ -131,7 +131,6 @@ export const API_ERROR_CODES = [
   'half_check_unavailable',
   'half_check_refused',
   'variant_options_taken',
-  'half_check_register',
   'half_check_manual_limit',
   'half_check_account_mismatch',
   'half_check_qty',

@@ -115,7 +115,6 @@ const zhCN: MessageSchema = {
     half_check_unavailable: '资格检测暂时不可用，请稍后再试。',
     half_check_refused: '该订单的半价资格未通过',
     variant_options_taken: '该套餐与地区的规格已存在',
-    half_check_register: '请使用注册账号（非游客账号）检测半价资格',
     half_check_manual_limit: '您已有待处理的检测，请先等待或完成',
     half_check_account_mismatch: '您连接的账号与已检测的账号不一致，请重新检测',
     half_check_qty: '半价套餐每单限购一件',

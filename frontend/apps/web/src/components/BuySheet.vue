@@ -33,7 +33,7 @@ import { usePow, isPowAbort } from '../composables/usePow'
 import { useTurnstile } from '../composables/useTurnstile'
 import CredentialsSheet from './CredentialsSheet.vue'
 import PowStatus from './PowStatus.vue'
-import { ask, errorText, showToast, toastError } from '../ui'
+import { ask, errorText, toastError } from '../ui'
 import { isApiError, type ApiError } from '@24goods/shared'
 import { isSoldOut, maxOrderQty } from '../lib/stock'
 import { siteAccessCleared } from '../lib/securityChallenge'
@@ -223,10 +223,10 @@ function begin(guest: boolean) {
     showInput.value = true
     return
   }
-  if (needsHalf.value && (guest || auth.user?.is_instant)) {
-    // the check needs a registered account (a guest account would make it an account oracle)
-    showToast(t('halfcheck.registerFirst'))
-    void (guest ? signIn() : router.push({ name: 'settings' }))
+  if (needsHalf.value && guest) {
+    // the check belongs to an account: create the guest account first; `credsDone` starts the
+    // check, which then costs the guest a proof of work (issue #131)
+    void continueAsGuest()
     return
   }
   if (needsHalf.value && halfId.value === null) {
