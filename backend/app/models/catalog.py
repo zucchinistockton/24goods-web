@@ -30,6 +30,8 @@ class Product(Base):
     sold: Mapped[int] = mapped_column(Integer, default=0)
     delivery_format: Mapped[str | None] = mapped_column(Text)
     delivery_separator: Mapped[str] = mapped_column(String(8), default="----")
+    # labels per locale (``en`` / ``zh-CN``), joined like ``delivery_format`` (ADR-061)
+    delivery_format_i18n: Mapped[dict[str, Any]] = mapped_column(default=dict)
     redeem_url: Mapped[str | None] = mapped_column(String(500))
     usage_i18n: Mapped[dict[str, Any]] = mapped_column(default=dict)
     usage_html_i18n: Mapped[dict[str, Any]] = mapped_column(default=dict)

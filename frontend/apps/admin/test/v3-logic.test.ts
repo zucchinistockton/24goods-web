@@ -1,7 +1,10 @@
 import { describe, expect, it } from 'vitest'
 import {
   afterSalesPresetFor,
+  FORMAT_PRESETS,
   formatLabels,
+  hasCjk,
+  labelCountMismatch,
   isValidRedeemUrl,
   joinFormat,
   lineExpiry,
@@ -49,6 +52,15 @@ describe('delivery format split preview', () => {
     expect(joinFormat([], '|')).toBeNull()
     expect(presetFor(['account', 'password'])).toBe('account')
     expect(presetFor(['Foo'])).toBe('custom')
+    // ADR-061: a preset matches in either language and fills both with the same count
+    expect(presetFor(['账号', '密码'])).toBe('account')
+    for (const p of FORMAT_PRESETS) expect(p.zh.length).toBe(p.labels.length)
+    expect(labelCountMismatch(['A', 'B'], ['甲'])).toBe(true)
+    expect(labelCountMismatch(['A', 'B'], [])).toBe(false) // one language may stay empty
+    expect(labelCountMismatch(['A'], ['甲'])).toBe(false)
+    expect(hasCjk('账号----密码')).toBe(true)
+    expect(hasCjk('Account----Password (2FA)')).toBe(false)
+    expect(hasCjk(null)).toBe(false)
   })
   it('accepts only https redeem URLs', () => {
     expect(isValidRedeemUrl('')).toBe(true)

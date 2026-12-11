@@ -959,3 +959,33 @@ half-price plans stays at ZovoCard (zzshu does not sell them here).
   `SELECT reason, detail->'shadow'->>'status', count(*) FROM half_price_checks
   WHERE detail ? 'shadow' GROUP BY 1, 2`.
 - The verdict rule for zzshu is read from its documentation only (unverified against a live account, [I]).
+
+### ADR-061: Delivery labels per language (issue #131 §4, 2026-12-11)
+
+**Context.** A product's delivery labels ("You will receive:", and the names over each part of a delivered card)
+were one text, `delivery_format`, in whatever language staff typed. In production 6 of 19 live products have Chinese
+labels and 11 the API's own English defaults, so English buyers saw Chinese field names and Chinese buyers English
+ones.
+
+**Decision.**
+- **Data.**
+  - `products.delivery_format_i18n` (jsonb, `{en?, zh-CN?}`, migration 0045) holds the labels per language, joined
+    with the product's separator like `delivery_format`.
+  - `delivery_format` stays as the fallback: older readers keep working, and a language without its own labels
+    shows it.
+- **Buyer view.** The product view's `delivery_format` and the order's `delivery_info.format_labels` are the
+  buyer's language: its own labels, else `delivery_format`, else the other language.
+- **Same count everywhere.** The labels are laid over the card's parts in order, so every filled language and the
+  fallback must name the same number of parts. The API refuses anything else (422 `delivery_format_mismatch`,
+  checked after a create / patch with the final separator).
+- **Migration backfill.** Migration 0045 gives the API's own English defaults (`Card code`,
+  `Plan----Account----Supplier order`, `Card number----Expiry (MM/YY)----CVV`) their Chinese labels. Labels staff
+  typed are not touched, and nothing is machine-translated.
+- **Console.**
+  - The labels get an English / Chinese tab pair, and every preset fills both (new presets: redeem code, Apple ID).
+  - A count mismatch shows a warning and blocks saving.
+  - A product from before this ADR opens with its text under the language it is written in.
+
+**Consequences.** The 6 products with Chinese-only labels still show Chinese to English buyers until staff add the
+English labels in the console; everything else is bilingual after the migration. Rollback: the column is ignored by
+the previous release (the downgrade drops it).

@@ -18,12 +18,21 @@ export function isSeparator(v: unknown): v is Separator {
   return SEPARATORS.some((s) => s.value === v)
 }
 
-/** Label presets (joined with `----` in the UI; re-joined with the chosen separator on save). */
+/**
+ * Label presets in both buyer languages (ADR-061: `labels` = English, `zh` = Chinese, same count
+ * and order). These are stored product data shown to buyers, not console UI text.
+ */
 export const FORMAT_PRESETS = [
-  { key: 'card', labels: ['Card code'] },
-  { key: 'account', labels: ['Account', 'Password'] },
-  { key: 'account2fa', labels: ['Account', 'Password', '2FA', 'Notes'] },
-  { key: 'email', labels: ['Email', 'Password', 'Recovery email', '2FA'] },
+  { key: 'card', labels: ['Card code'], zh: ['卡密'] },
+  { key: 'redeem', labels: ['Redeem code'], zh: ['兑换码'] },
+  { key: 'account', labels: ['Account', 'Password'], zh: ['账号', '密码'] },
+  { key: 'account2fa', labels: ['Account', 'Password', '2FA', 'Notes'], zh: ['账号', '密码', '2FA', '备注'] },
+  { key: 'email', labels: ['Email', 'Password', 'Recovery email', '2FA'], zh: ['邮箱', '密码', '辅助邮箱', '2FA'] },
+  {
+    key: 'appleid',
+    labels: ['Apple ID', 'Password', 'Security questions', 'Birthday'],
+    zh: ['Apple ID', '密码', '密保问题', '生日'],
+  },
 ] as const
 export type FormatPresetKey = (typeof FORMAT_PRESETS)[number]['key'] | 'custom'
 
@@ -42,13 +51,22 @@ export function joinFormat(labels: readonly string[], sep: string = DEFAULT_SEPA
   return clean.length ? clean.join(sep) : null
 }
 
-/** Which preset (if any) a label list corresponds to. */
+/** Which preset (if any) a label list corresponds to, in either language. */
 export function presetFor(labels: readonly string[]): FormatPresetKey {
   if (!labels.length) return 'card'
-  const p = FORMAT_PRESETS.find(
-    (x) => x.labels.length === labels.length && x.labels.every((l, i) => l.toLowerCase() === labels[i]!.toLowerCase()),
-  )
+  const same = (set: readonly string[]) => set.length === labels.length && set.every((l, i) => l.toLowerCase() === labels[i]!.toLowerCase())
+  const p = FORMAT_PRESETS.find((x) => same(x.labels) || same(x.zh))
   return p ? p.key : 'custom'
+}
+
+/** Both languages filled with a different number of labels (the server refuses it, ADR-061). */
+export function labelCountMismatch(en: readonly string[], zh: readonly string[]): boolean {
+  return en.length > 0 && zh.length > 0 && en.length !== zh.length
+}
+
+/** Chinese script in a text: where a product's single legacy `delivery_format` belongs. */
+export function hasCjk(text: string | null | undefined): boolean {
+  return !!text && /[\u3400-\u9fff]/.test(text)
 }
 
 export interface CardField {

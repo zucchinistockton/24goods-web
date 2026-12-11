@@ -125,7 +125,7 @@ def product_view(
         description_html=html or (render(description) if description else ""),
         images=list(p.images),
         status=p.status,
-        delivery_format=p.delivery_format,
+        delivery_format=localized_format(p, lang),
         delivery_separator=p.delivery_separator,
         redeem_url=p.redeem_url,
         usage_html=pick(p.usage_html_i18n, lang),
@@ -133,17 +133,31 @@ def product_view(
     return out
 
 
-def format_labels(p: Product | None) -> list[str]:
-    if p is None or not p.delivery_format:
+def split_labels(fmt: str | None, sep: str | None) -> list[str]:
+    if not fmt:
         return []
-    return [part.strip() for part in p.delivery_format.split(p.delivery_separator or "----")]
+    return [part.strip() for part in fmt.split(sep or "----")]
+
+
+def localized_format(p: Product, lang: str) -> str | None:
+    """The delivery labels in the buyer's language (ADR-061): that locale's own labels, else
+    ``delivery_format`` (any language: every product before ADR-061 has only that), else
+    whichever locale is set."""
+    own = (p.delivery_format_i18n or {}).get(lang)
+    return own or p.delivery_format or pick(p.delivery_format_i18n, lang) or None
+
+
+def format_labels(p: Product | None, lang: str) -> list[str]:
+    if p is None:
+        return []
+    return split_labels(localized_format(p, lang), p.delivery_separator)
 
 
 def delivery_info(p: Product | None, lang: str) -> dict[str, Any] | None:
     if p is None:
         return None
     return {
-        "format_labels": format_labels(p),
+        "format_labels": format_labels(p, lang),
         "separator": p.delivery_separator,
         "redeem_url": p.redeem_url,
         "usage_html": pick(p.usage_html_i18n, lang),
@@ -173,6 +187,10 @@ def admin_product_view(p: Product, stock: int | None) -> dict[str, Any]:
         "floor_price": fmt(p.floor_price_minor),
         "created_at": iso(p.created_at),
         "delivery_format": p.delivery_format,
+        "delivery_format_i18n": {
+            "en": (p.delivery_format_i18n or {}).get("en", ""),
+            "zh-CN": (p.delivery_format_i18n or {}).get("zh-CN", ""),
+        },
         "delivery_separator": p.delivery_separator,
         "redeem_url": p.redeem_url,
         "usage_i18n": {"en": p.usage_i18n.get("en", ""), "zh-CN": p.usage_i18n.get("zh-CN", "")},

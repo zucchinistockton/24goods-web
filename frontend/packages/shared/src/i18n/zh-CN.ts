@@ -112,6 +112,7 @@ const zhCN: MessageSchema = {
     half_check_required: '请先检测半价套餐的资格',
     half_check_invalid: '资格检测已过期或已使用，请重新检测。',
     half_check_not_required: '此商品无需检测资格',
+    delivery_format_mismatch: '每种语言的发货字段数量和顺序必须一致',
     half_check_unavailable: '资格检测暂时不可用，请稍后再试。',
     half_check_refused: '该订单的半价资格未通过',
     variant_options_taken: '该套餐与地区的规格已存在',
