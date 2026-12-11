@@ -47,8 +47,20 @@ Update this file in every PR. Phases are defined in [review-v2.md §8](review-v2
   only the Trivy DB changed. The xcaddy stage gained a third `--replace` (pinned `v1.20.5`, the
   current 1.20 patch) and asserts it in the existing `caddy build-info` check. Because that job
   failed, the E2E smoke and both GHCR pushes were skipped, so `:main` was stuck at `aecb980` and
-  ADR-067 (the 2FA code helper, #154) could not be deployed.
-  **Next:** when main CI for `abacb38` publishes, deploy again (web carries ADR-067).
+  ADR-067 (the 2FA code helper, #154) could not be deployed. Main CI for `abacb38` then went green
+  end to end and published both images.
+- **2026-12-11 `abacb38` deployed to production (ADR-067 on-device 2FA code + the Caddy rebuild).**
+  Second deploy of the day, through the fixed `scripts/prod.sh`, which recreated `procurement`
+  on its own this time; fresh backup `20261211T165542Z` first, no migration (0047 is head), all four
+  app containers report `rev=abacb38…`, smoke green, `pre-deploy` / `deployed` blocks written.
+  Verified on the demo first, then in production: `caddy build-info` inside the running web
+  container shows `github.com/klauspost/compress v1.20.1 => v1.20.5`, so the CVE is fixed in the
+  binary that actually serves, and Caddy serves normally after the rebuild. The 2FA helper is live:
+  `https://shop.kesiv.com/assets/` serves both the strings (`Get 2FA code`, `Hide 2FA code`,
+  `Changes in {s} s`, "worked out on your own device", and the zh-CN set) and the implementation
+  (HMAC / SHA-1 via `crypto.subtle.importKey`, RFC 4648 base32 alphabet), on top of the RFC 6238
+  vector tests in CI. **Next:** a delivered order carrying an authenticator secret is still needed
+  to see the button in a real buyer view.
 
 - **2026-12-11 Round 2 PR3: the 2FA code of a delivered account, on the device (`feat/delivery-totp-helper`,
   owner round 2, ADR-067, frontend only).** A delivered field that is an authenticator secret (the owner's
