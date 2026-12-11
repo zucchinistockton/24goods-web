@@ -33,6 +33,21 @@ Update this file in every PR. Phases are defined in [review-v2.md §8](review-v2
   at 158 CNY routed to JP (owner 2026-12-11); every GPT plan we sell needs a zzshu standby, which
   ADR-069 makes an operational requirement rather than a nice-to-have.
 
+- **2026-12-11 "Pin to top" in the chat lists (`feat/conversation-pins`, owner request).** An
+  automatic order notification bumps `conversations.updated_at`, so the thread that mattered (a
+  CS case, an after-sales thread, a buyer being followed up) slid down a list ordered by activity.
+  New table `conversation_pins(tenant_id, conversation_id, user_id, created_at)`, migration `0048`,
+  PK `(conversation_id, user_id)`: a pin belongs to **the viewer**, not to the thread — two agents
+  disagree about what is urgent and a buyer's pin is their own, and nobody can see anyone else's.
+  `PUT|DELETE /conversations/{id}/pin` (buyer) and `…/admin/conversations/{id}/pin` (staff, the
+  signed-in agent), both idempotent, ≤20 per viewer. Both list queries now order *pinned first,
+  then `updated_at` desc, then id*, so paging is unchanged. `Conversation.pinned` is `null` in the
+  realtime `conversation` event — that payload goes to every agent at once, so it cannot know whose
+  list it lands in and the client keeps the flag it holds (`mergeConversation`). Buyer UI: swipe a
+  row (Vant `swipe-cell`) → Pin / Unpin, with a tag and a left accent on a pinned row. Staff UI: a
+  pin button in the row's corner (hover, or always when set) plus a "Pinned" tag. Not to be
+  confused with the existing pinned **messages** inside a thread (`messages.payload.pinned`).
+
 - **2026-12-11 One build per deploy (`fix/deploy-one-build`, owner request after the procurement
   drift).** `scripts/prod.sh deploy [tag]` no longer deploys "whatever `:main` means right now":
   it pulls the tag by name, resolves it to a content **digest**, reads the build revision from the

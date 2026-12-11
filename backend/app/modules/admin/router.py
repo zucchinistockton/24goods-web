@@ -623,6 +623,39 @@ async def list_pins(
     return await chat.pinned_messages(db, conv)
 
 
+@router.put("/conversations/{conv_id}/pin")
+async def pin_conversation(
+    conv_id: uuid.UUID,
+    staff: User = Depends(require_staff),
+    lang: str = Depends(get_lang),
+    db: AsyncSession = Depends(get_db),
+) -> dict:
+    """Keep this thread at the top of THIS agent's inbox (owner 2026-12-11): order notifications
+    bump ``updated_at`` and were burying live customer-service threads. One agent's pin is not
+    another's, and the buyer never learns about it."""
+    conv = await chat.staff_conversation(db, conv_id)
+    await chat.set_pin(db, conv, staff.id, True)
+    (view,) = await chat.conversation_views(
+        db, [conv], viewer="staff", lang=lang, viewer_id=staff.id
+    )
+    return view
+
+
+@router.delete("/conversations/{conv_id}/pin")
+async def unpin_conversation(
+    conv_id: uuid.UUID,
+    staff: User = Depends(require_staff),
+    lang: str = Depends(get_lang),
+    db: AsyncSession = Depends(get_db),
+) -> dict:
+    conv = await chat.staff_conversation(db, conv_id)
+    await chat.set_pin(db, conv, staff.id, False)
+    (view,) = await chat.conversation_views(
+        db, [conv], viewer="staff", lang=lang, viewer_id=staff.id
+    )
+    return view
+
+
 @router.post("/conversations/{conv_id}/typing", status_code=204)
 async def typing(
     conv_id: uuid.UUID,
@@ -655,9 +688,12 @@ async def _conversation_reply(
     conv,  # type: ignore[no-untyped-def]
     msgs: list,
     lang: str,
+    viewer_id: uuid.UUID | None = None,
 ) -> dict:
     await chat.broadcast(res, db, conv, msgs)
-    (view,) = await chat.conversation_views(db, [conv], viewer="staff", lang=lang)
+    (view,) = await chat.conversation_views(
+        db, [conv], viewer="staff", lang=lang, viewer_id=viewer_id
+    )
     return view
 
 
@@ -673,7 +709,7 @@ async def assign(
 ) -> dict:
     conv = await chat.staff_conversation(db, conv_id)
     msgs = await service.assign(db, conv, body.agent_id, staff, client_ip(request))
-    return await _conversation_reply(res, db, conv, msgs, lang)
+    return await _conversation_reply(res, db, conv, msgs, lang, staff.id)
 
 
 @router.post("/conversations/{conv_id}/close")
@@ -687,7 +723,7 @@ async def close(
 ) -> dict:
     conv = await chat.staff_conversation(db, conv_id)
     msgs = await service.close(db, conv, staff, client_ip(request))
-    return await _conversation_reply(res, db, conv, msgs, lang)
+    return await _conversation_reply(res, db, conv, msgs, lang, staff.id)
 
 
 @router.post("/conversations/{conv_id}/quotes")

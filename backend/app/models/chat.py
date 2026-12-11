@@ -47,6 +47,26 @@ class Conversation(Base):
     updated_at: Mapped[datetime] = updated_at()
 
 
+class ConversationPin(Base):
+    """One viewer keeps one conversation at the top of their own list (owner 2026-12-11).
+
+    Per viewer, not per thread: a buyer's pin is their own and two agents disagree about what is
+    urgent. Not to be confused with a pinned *message* inside a thread, which lives in
+    ``messages.payload.pinned``.
+    """
+
+    __tablename__ = "conversation_pins"
+
+    conversation_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("conversations.id", ondelete="CASCADE"), primary_key=True
+    )
+    user_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("users.id", ondelete="CASCADE"), primary_key=True
+    )
+    tenant_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("tenants.id"))
+    created_at: Mapped[datetime] = created_at()
+
+
 class Message(Base):
     __tablename__ = "messages"
 

@@ -36,7 +36,9 @@ async def create_conversation(
     )
     if msgs:
         await service.broadcast(res, db, conv, msgs)
-    (view,) = await service.conversation_views(db, [conv], viewer="buyer", lang=lang)
+    (view,) = await service.conversation_views(
+        db, [conv], viewer="buyer", lang=lang, viewer_id=user.id
+    )
     return view
 
 
@@ -48,13 +50,12 @@ async def list_conversations(
 ) -> list[dict]:
     rows = list(
         await db.scalars(
-            select(Conversation)
-            .where(Conversation.buyer_id == user.id)
-            .order_by(Conversation.updated_at.desc())
-            .limit(100)
+            service.pinned_first(
+                select(Conversation).where(Conversation.buyer_id == user.id), user.id
+            ).limit(100)
         )
     )
-    return await service.conversation_views(db, rows, viewer="buyer", lang=lang)
+    return await service.conversation_views(db, rows, viewer="buyer", lang=lang, viewer_id=user.id)
 
 
 @router.get("/conversations/{conv_id}/messages")
@@ -106,6 +107,38 @@ async def send_message(
             once=(f"chat:{conv.id}", 300),
         )
     (view,) = await service.message_views(db, [msg])
+    return view
+
+
+@router.put("/conversations/{conv_id}/pin")
+async def pin_conversation(
+    conv_id: uuid.UUID,
+    user: User = Depends(current_user),
+    lang: str = Depends(get_lang),
+    db: AsyncSession = Depends(get_db),
+) -> dict:
+    """Keep this thread at the top of MY list (owner 2026-12-11). Per viewer, so it says nothing
+    to staff or to any other buyer; idempotent."""
+    conv = await service.buyer_conversation(db, conv_id, user)
+    await service.set_pin(db, conv, user.id, True)
+    (view,) = await service.conversation_views(
+        db, [conv], viewer="buyer", lang=lang, viewer_id=user.id
+    )
+    return view
+
+
+@router.delete("/conversations/{conv_id}/pin")
+async def unpin_conversation(
+    conv_id: uuid.UUID,
+    user: User = Depends(current_user),
+    lang: str = Depends(get_lang),
+    db: AsyncSession = Depends(get_db),
+) -> dict:
+    conv = await service.buyer_conversation(db, conv_id, user)
+    await service.set_pin(db, conv, user.id, False)
+    (view,) = await service.conversation_views(
+        db, [conv], viewer="buyer", lang=lang, viewer_id=user.id
+    )
     return view
 
 

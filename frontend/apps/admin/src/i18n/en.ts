@@ -527,6 +527,9 @@ export default {
   inbox: {
     awaiting: 'Awaiting reply',
     awaitingOnly: 'Awaiting reply only',
+    pinned: 'Pinned',
+    pin: 'Pin to the top of my inbox',
+    unpin: 'Unpin',
     read: 'Read by the buyer',
     unreadByBuyer: 'Not read by the buyer yet',
     variant: 'Variant',

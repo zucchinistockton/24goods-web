@@ -760,3 +760,20 @@ use_procurement_actions` for such an order).
 ## ADR-065 buyer-risk panel
 
 - `GET /api/v1/admin/users/{id}/risk` (staff): `{user: {id, display_name, is_instant, email_verified, created_at, last_login_at, status, suspended_until}, orders: {paid, pending, unpaid_closed, manual_review, refunded, paid_minor: {currency: minor}}, window_days: 30, addresses: [{ip, masked, last_seen, events, other_accounts, blocked}] (max 5, newest first), user_agent}`. `ip` is the full address for admins only (`null` otherwise); `masked` is IPv4 /24 or IPv6 /48. Staff accounts, unknown ids and other shops' users are 404.
+
+## Conversation pins (owner 2026-12-11)
+
+Order notifications bump `conversations.updated_at`, which pushed live customer-service,
+after-sales and follow-up threads down a list ordered by activity. A pin fixes that **per viewer**:
+
+- `PUT /api/v1/conversations/{id}/pin`, `DELETE /api/v1/conversations/{id}/pin` → `Conversation`
+  (the buyer's own threads; 404 for anyone else's).
+- `PUT /api/v1/admin/conversations/{id}/pin`, `DELETE …` → `Conversation` (staff; the pin belongs
+  to the signed-in agent, not to the shop). Both verbs are idempotent. At most 20 pins per viewer
+  (`422 pin_limit`); session auth only (no API-token scope).
+- `Conversation.pinned`: `true` / `false` for the viewer who asked, and **`null` in the realtime
+  `conversation` event** — that payload is published to every agent at once, so it cannot know
+  whose list it lands in; a client keeps the flag it already holds.
+- `GET /conversations` and `GET /admin/conversations` now order by *pinned first, then
+  `updated_at` desc, then id* — paging is unchanged. (Unrelated to `…/pins`, which lists pinned
+  **messages** inside one thread.)
