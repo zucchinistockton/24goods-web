@@ -10,11 +10,11 @@ fails once a review date has passed, so an exception cannot silently outlive its
 | | |
 |---|---|
 | Advisory | [GHSA-fc5q-39xc-vjpf](https://github.com/advisories/GHSA-fc5q-39xc-vjpf), "picomatch vulnerable to ReDoS through single-branch repeated extglobs", severity high |
-| Affected | `picomatch` <= 4.0.7. **No patched release exists** (checked 2026-11-17; 4.0.7 is the latest) |
+| Affected | `picomatch` <= 4.0.7. **No patched release exists** (checked 2026-11-17 and 2026-12-11; 4.0.7 is the latest) |
 | Check | CI `pnpm audit --prod --audit-level high` (frontend job), blocking |
 | Mechanism | `auditConfig.ignoreGhsas` in `frontend/pnpm-workspace.yaml` (pnpm 12.15.0). It ignores this GHSA id only: other advisories, other packages and new advisories against picomatch still fail the job |
-| Approved | Owner, 2026-11-17: temporary and narrowly scoped, subject to the verification below |
-| **Mandatory review** | **2026-12-17**, or earlier as soon as a patched `picomatch` or a `vue-router` that drops it is released. Then remove the exception and upgrade |
+| Approved | Owner, 2026-11-17: temporary and narrowly scoped, subject to the verification below. Extended by the owner on 2026-12-11 for 30 days after the review below |
+| **Mandatory review** | **2027-01-16** (was 2026-12-17), or earlier as soon as a patched `picomatch` or a `vue-router` that drops it is released. Then remove the exception and upgrade |
 
 ### Risk assessment (verified 2026-11-17 against the lockfile, `node_modules` and the deployed demo build)
 
@@ -45,6 +45,16 @@ owner's condition. Residual risk: at build time on CI runners and developer mach
 pathological glob in our own Vite config or a crafted file path in the repository. Both are reviewed code, and
 the worst outcome is a slow or hung build, not a compromise of the shop.
 
+### Review 2026-12-11 (extended to 2027-01-16)
+
+- Advisory: still `<= 4.0.7`, first patched version none; `picomatch` has no release after 4.0.7.
+- `vue-router@latest` (5.7.0) still depends on `picomatch ^4.0.7` (plus `unplugin`, `tinyglobby`), so upgrading
+  vue-router would not remove it.
+- `pnpm why picomatch --prod -r`: one version (4.0.7), reached only through `vue-router@5.4.0`, as before.
+- The production web image of `8583b06` (deployed 2026-12-11) has no Node.js and its 184 shipped JS files
+  contain no `picomatch`, `tinyglobby` or `unplugin`. `pnpm lint` still refuses vue-router plugin imports.
+- None of the void conditions below applies. Next review 2027-01-16 with the same steps.
+
 ### Conditions that void the exception
 
 - Any import of a vue-router build-plugin entry (see 2). `pnpm lint` refuses such an import.
@@ -54,7 +64,7 @@ the worst outcome is a slow or hung build, not a compromise of the shop.
 - Any use of `picomatch` (directly or through a helper) on data from requests, uploads or the database.
 - Any build-time glob or path that is not written in the repository (for example generated from user content).
 
-### Review procedure (2026-12-17 or earlier)
+### Review procedure (2027-01-16 or earlier)
 
 1. `pnpm view picomatch version` and the advisory: is a patched version out? If yes, update the lockfile
    (Dependabot or a pnpm override to the fixed version), delete the `ignoreGhsas` entry, and remove this
