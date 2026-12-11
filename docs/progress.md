@@ -6,6 +6,15 @@ Update this file in every PR. Phases are defined in [review-v2.md §8](review-v2
 
 **Hand-off 2026-11-18 (after PR #49; the owner's order #29 → #30 → #31 is done on the demo). START HERE.**
 
+- **2026-12-11 Round 2 PR3: the 2FA code of a delivered account, on the device (`feat/delivery-totp-helper`,
+  owner round 2, ADR-067, frontend only).** A delivered field that is an authenticator secret (the owner's
+  label, or a long base32 value in a multi-field card) gets "Get 2FA code": six digits computed in the page
+  (Web Crypto, RFC 6238, 30 s), a countdown, copy, and a line saying what to do with it and that it is worked
+  out on the device. No link to a third-party 2FA page: the secret is a live factor of the account we sold.
+  `pickOtp` makes every one-time-code box accept what people paste ("123 456", "code: 123456") and stay empty
+  when the paste holds no code at all (buyer 2FA field, staff sign-in, turning 2FA on, funding step-up).
+  Tests: `totp.test.ts` (RFC 6238 vectors, the field rule, `pickOtp`). **Next:** ship with the batch; manual
+  delivery text is still plain text, so accounts with a 2FA secret should be sold in the card format.
 - **2026-12-11 Round 2 PR3: the half-price check asks every source (`fix/half-price-eligibility`, owner
   2026-12-11, ADR-068).** The owner's session that both resellers call eligible was refused by the store: the
   check treated "ZovoCard did not quote the `*_half` key" as "the account is not eligible" (an inference of

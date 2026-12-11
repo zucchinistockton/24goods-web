@@ -7,7 +7,7 @@
 import { computed, nextTick, onMounted, reactive, ref } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { Refresh } from '@element-plus/icons-vue'
-import { isApiError } from '@24goods/shared'
+import { isApiError, pickOtp } from '@24goods/shared'
 import { client } from '../api'
 import { BIN_RE, USD_RE, createFundingApi, type FundingTopup, type FundingView } from '../api-procurement'
 import { useAuthStore } from '../stores/auth'
@@ -130,7 +130,7 @@ function askCode() {
 }
 async function save() {
   if (dlg.saving) return // Enter while saving: the code works once
-  const code = dlg.code.replace(/\s/g, '')
+  const code = pickOtp(dlg.code) // a pasted "123 456" / "code: 123456" is accepted as typed
   if (!/^\d{6}$/.test(code)) return void (dlg.error = t('funding.err.code'))
   dlg.saving = true
   try {

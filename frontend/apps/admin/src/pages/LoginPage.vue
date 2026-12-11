@@ -3,7 +3,7 @@ import { computed, onMounted, reactive, ref } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { useI18n } from 'vue-i18n'
 import { LogoMark, TurnstileWidget } from '@24goods/shared/ui'
-import { isApiError, isTwoFactorChallenge, safeRedirect, turnstileNeeded, type SiteInfo } from '@24goods/shared'
+import { isApiError, isTwoFactorChallenge, pickOtp, safeRedirect, turnstileNeeded, type SiteInfo } from '@24goods/shared'
 import { client } from '../api'
 import { useAuthStore } from '../stores/auth'
 import { setLocale } from '../locale'
@@ -39,7 +39,9 @@ async function verify() {
   busy.value = true
   error.value = ''
   try {
-    await auth.loginSecondFactor(pending.value, code.value.trim())
+    // an authenticator code may be pasted with spaces; a recovery code is taken as typed
+    const typed = useRecovery.value ? code.value.trim() : pickOtp(code.value) || code.value.trim()
+    await auth.loginSecondFactor(pending.value, typed)
     await router.replace(safeRedirect(route.query.redirect, '/'))
   } catch (e) {
     if (isApiError(e) && e.code === 'not_staff') error.value = t('login.notStaff')

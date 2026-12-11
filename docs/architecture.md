@@ -1143,6 +1143,40 @@ room, and the hold is a setting if slots run short). A frozen card is never pick
 swept by ADR-049: both paths require `ACTIVE`. Rollback: set the hold to 0 (the engine deletes the held cards on
 the next pass) or revert the commit and run `0047` down.
 
+### ADR-067: The authenticator code of a delivered account is computed on the buyer's device (owner 2026-12-11)
+
+**Context.** Accounts are delivered as one card split by the product's separator, e.g.
+`e-mail----password----<base32 secret>`. Buyers do not recognise the third part: they paste the whole line,
+or the separator, into the site's "authenticator code" box and the sign-in fails. The owner asked for a way to
+hand them the six digits, suggesting a link to a public 2FA page with the secret in the URL fragment.
+
+**Decision.**
+- **Our own code, locally.** A delivered field recognised as an authenticator secret gets a "Get 2FA code"
+  action in `DeliveryView` (so order detail, order lookup, the chat delivery card and the staff console all
+  have it). The six digits are computed in the page with Web Crypto (HMAC-SHA1, RFC 6238, 30 s step) in
+  `packages/shared/src/totp.ts`: no request, no third party, works offline, and the hint says the code is
+  worked out on the device. The countdown reuses the view's one-second ticker and the code is recomputed when
+  the step changes.
+- **No link to a third-party 2FA site.** That secret is a live second factor of the account we just sold. A
+  URL fragment is not sent to the server, but the page that receives it is someone else's code, and the same
+  applies to the "paste your secret here" sites buyers find themselves. We show the digits instead.
+- **Which field.** The owner's own label decides (`2FA`, `two-factor`, `TOTP`, `authenticator`, `两步`,
+  `验证器`, `动态口令`, `令牌`, case-insensitive). Without a telling label, a base32 value of 26+ characters in
+  a card that has MORE than one field counts. A single-field card is a redemption code and never offers 2FA,
+  whatever it looks like.
+- **Codes people paste.** `pickOtp` takes the digits of a typed or pasted one-time code (`123 456`,
+  `code: 123456`): only digits typed are taken as they come; otherwise the run of exactly six digits, else the
+  last longer run; a paste with no such run (the SECRET, or a whole delivered line) leaves the box empty
+  instead of spending one of the few tries on a guess. Used by the buyer's 2FA field, staff sign-in, turning
+  2FA on, and the funding step-up.
+- **2FA stays required where it is required.** The funding settings keep their fresh-code step-up (owner
+  2026-11-19: everything that moves money goes through 2FA); buyer 2FA stays optional, as before.
+
+**Consequences.** A buyer signs in without leaving the order page, and the secret never leaves the device.
+Web Crypto needs a secure context: over plain HTTP (never production) the action hides itself. The manual
+delivery text stays plain text — only cards are split into fields, so an account sold with a 2FA secret should
+use the card format. Rollback: frontend only.
+
 ### ADR-068: the half-price check asks every source and stops at the first that settles it (owner 2026-12-11)
 
 **Context.** The owner reported a ChatGPT session the store refused ("not eligible for the half-price plan") although
