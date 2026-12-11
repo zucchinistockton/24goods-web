@@ -989,3 +989,31 @@ ones.
 **Consequences.** The 6 products with Chinese-only labels still show Chinese to English buyers until staff add the
 English labels in the console; everything else is bilingual after the migration. Rollback: the column is ignored by
 the previous release (the downgrade drops it).
+
+### ADR-062: Buyer-price calculator in the console (issue #132 §3, 2026-12-11)
+
+**Context.** Staff think in what the buyer pays ("¥128.00 via Alipay"), while a product stores its list price and
+the channel fee is added at checkout (`fee = ceil(net * permille / 1000)`, optionally rounded up to whole yuan,
+`fee_round_whole`). Staff divided by 1.05 by hand and missed by a fen, or got an unreachable total.
+
+**Decision.**
+- **Console calculator.** The console proposes the list price for a target buyer total via one enabled channel.
+  - The proposal is the LARGEST list price whose total does not exceed the target. Totals never fall as the list
+    price rises, so this is well defined.
+  - It says whether the target is hit exactly. Some totals are unreachable: a fee step skips a fen, and whole-yuan
+    rounding skips up to 99 fen. When the target is missed, it shows the nearest totals below and above.
+  - It shows what the same list price costs via the other channels.
+- **Where it runs.** The helper is `buyerPriceFit` / `pricePoint` in `packages/shared`, built on the storefront's
+  `lineFee`. The channel list is the storefront's own `GET /site/payment-channels`: enabled channels, effective
+  permille, whole rounding.
+- **No API change.** Staff click "use" to write the list price into the product / variant form and save as before.
+  The stored price stays the list price, and the server computes every total. Per-product fee overrides
+  (issue #132 §2) are postponed (owner plan).
+- **Parity.** `frontend/packages/shared/test/fixtures/buyer-price.json` holds vectors produced by brute force.
+  - vitest checks the helper against them.
+  - pytest (`test_buyer_price_vectors.py`) checks every proposed list price against the server's `split_amount`:
+    the exact total, and that one fen more exceeds the target.
+
+**Consequences.**
+- Staff get the exact list price for a buyer total, or are told it cannot be hit exactly.
+- A change of the server's fee rule fails the parity test until the shared helper follows.

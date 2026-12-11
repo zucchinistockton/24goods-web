@@ -1,0 +1,182 @@
+{
+  "_comment": "Buyer-price calculator vectors (ADR-062): the largest list price (minor units) whose buyer total via a channel (fee = ceil(net * permille / 1000), whole = rounded up to 100) does not exceed the target. Checked by packages/shared/test/buyer-price.test.ts (the admin helper) and backend/tests/test_buyer_price_vectors.py (the server's split_amount).",
+  "cases": [
+    {
+      "target": 12800,
+      "permille": 50,
+      "whole": false,
+      "subtotal": 12190,
+      "fee": 610,
+      "total": 12800,
+      "exact": true,
+      "above_subtotal": 12191,
+      "above_total": 12801
+    },
+    {
+      "target": 12790,
+      "permille": 50,
+      "whole": false,
+      "subtotal": 12180,
+      "fee": 609,
+      "total": 12789,
+      "exact": false,
+      "above_subtotal": 12181,
+      "above_total": 12791
+    },
+    {
+      "target": 12800,
+      "permille": 50,
+      "whole": true,
+      "subtotal": 12100,
+      "fee": 700,
+      "total": 12800,
+      "exact": true,
+      "above_subtotal": 12101,
+      "above_total": 12801
+    },
+    {
+      "target": 12650,
+      "permille": 50,
+      "whole": true,
+      "subtotal": 12000,
+      "fee": 600,
+      "total": 12600,
+      "exact": false,
+      "above_subtotal": 12001,
+      "above_total": 12701
+    },
+    {
+      "target": 76600,
+      "permille": 50,
+      "whole": true,
+      "subtotal": 72900,
+      "fee": 3700,
+      "total": 76600,
+      "exact": true,
+      "above_subtotal": 72901,
+      "above_total": 76601
+    },
+    {
+      "target": 76550,
+      "permille": 50,
+      "whole": true,
+      "subtotal": 72850,
+      "fee": 3700,
+      "total": 76550,
+      "exact": true,
+      "above_subtotal": 72851,
+      "above_total": 76551
+    },
+    {
+      "target": 10000,
+      "permille": 30,
+      "whole": false,
+      "subtotal": 9708,
+      "fee": 292,
+      "total": 10000,
+      "exact": true,
+      "above_subtotal": 9709,
+      "above_total": 10001
+    },
+    {
+      "target": 9999,
+      "permille": 0,
+      "whole": false,
+      "subtotal": 9999,
+      "fee": 0,
+      "total": 9999,
+      "exact": true,
+      "above_subtotal": 10000,
+      "above_total": 10000
+    },
+    {
+      "target": 2,
+      "permille": 50,
+      "whole": false,
+      "subtotal": 1,
+      "fee": 1,
+      "total": 2,
+      "exact": true,
+      "above_subtotal": 2,
+      "above_total": 3
+    },
+    {
+      "target": 1,
+      "permille": 50,
+      "whole": false,
+      "subtotal": null
+    },
+    {
+      "target": 100,
+      "permille": 50,
+      "whole": true,
+      "subtotal": null
+    },
+    {
+      "target": 101,
+      "permille": 50,
+      "whole": true,
+      "subtotal": 1,
+      "fee": 100,
+      "total": 101,
+      "exact": true,
+      "above_subtotal": 2,
+      "above_total": 102
+    },
+    {
+      "target": 19900,
+      "permille": 25,
+      "whole": false,
+      "subtotal": 19414,
+      "fee": 486,
+      "total": 19900,
+      "exact": true,
+      "above_subtotal": 19415,
+      "above_total": 19901
+    },
+    {
+      "target": 19901,
+      "permille": 25,
+      "whole": false,
+      "subtotal": 19415,
+      "fee": 486,
+      "total": 19901,
+      "exact": true,
+      "above_subtotal": 19416,
+      "above_total": 19902
+    },
+    {
+      "target": 50000,
+      "permille": 200,
+      "whole": false,
+      "subtotal": 41666,
+      "fee": 8334,
+      "total": 50000,
+      "exact": true,
+      "above_subtotal": 41667,
+      "above_total": 50001
+    },
+    {
+      "target": 50000,
+      "permille": 200,
+      "whole": true,
+      "subtotal": 41600,
+      "fee": 8400,
+      "total": 50000,
+      "exact": true,
+      "above_subtotal": 41601,
+      "above_total": 50001
+    },
+    {
+      "target": 333,
+      "permille": 1,
+      "whole": false,
+      "subtotal": 332,
+      "fee": 1,
+      "total": 333,
+      "exact": true,
+      "above_subtotal": 333,
+      "above_total": 334
+    }
+  ]
+}

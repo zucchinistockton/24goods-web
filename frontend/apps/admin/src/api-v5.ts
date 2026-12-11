@@ -4,7 +4,7 @@
  */
 import { seg, type ApiClient, type CatalogSort, type I18nText, type Paginated } from '@24goods/shared'
 import type { AdminSiteV4, ChannelCfg, HoldAction, QuickQuestions, RateLimitCfg } from './api-v4'
-import type { AdminOrder, Order } from '@24goods/shared'
+import type { AdminOrder, Order, PaymentChannel } from '@24goods/shared'
 import type { AdminProductV3 } from './api-v3'
 import type { AdminProductV4, ContentImage } from './api-v4'
 
@@ -517,6 +517,8 @@ export function createAdminV5Api(c: ApiClient) {
     site: {
       get: () => c.get<AdminSiteV5>('/admin/site'),
       put: (b: SiteSectionPatch) => c.put<AdminSiteV5>('/admin/site', b),
+      /** the shop's enabled channels with the fee a buyer pays (the storefront's own list) */
+      paymentChannels: () => c.get<PaymentChannel[]>('/site/payment-channels'),
       /** value null deletes the secret. Never echoed back. */
       setSecret: (name: SecretName, value: string | null) => c.put<unknown>('/admin/site/secrets', { name, value }),
       testTelegram: () => c.post<{ ok: boolean; error?: string }>('/admin/site/telegram/test'),

@@ -13,6 +13,48 @@ export function lineFee(base: bigint, pm: bigint, whole = false): bigint {
   return whole ? ((fee + 99n) / 100n) * 100n : fee
 }
 
+/** One list price and what the buyer pays for it via a channel (minor units). */
+export interface PricePoint {
+  subtotal: bigint
+  fee: bigint
+  total: bigint
+}
+/** What a buyer pays for one list price via a channel (no discount): the server's `split_amount`. */
+export function pricePoint(subtotalMinor: bigint, permille: number, whole = false): PricePoint {
+  const pm = Number.isInteger(permille) && permille > 0 ? BigInt(permille) : 0n
+  const fee = lineFee(subtotalMinor, pm, whole)
+  return { subtotal: subtotalMinor, fee, total: subtotalMinor + fee }
+}
+export interface BuyerPriceFit extends PricePoint {
+  /** the buyer pays exactly the target */
+  exact: boolean
+  /** the next list price up: the nearest buyer total above the target */
+  above: PricePoint
+}
+
+/**
+ * Buyer-price calculator (ADR-062): the list price to store so that a buyer paying via a channel
+ * pays `targetMinor`. Totals never fall as the list price rises (the fee is a ceiling, `whole`
+ * rounds it up), so the answer is the LARGEST list price whose total does not exceed the target;
+ * `exact` tells whether it hits it, `above` is the nearest total above. `null` when even the
+ * smallest list price costs more than the target. Integer maths only, the server's own rule
+ * (`lineFee` = `fee_minor`); the server still computes every real total.
+ */
+export function buyerPriceFit(targetMinor: bigint, permille: number, whole = false): BuyerPriceFit | null {
+  const at = (s: bigint) => pricePoint(s, permille, whole)
+  if (targetMinor < 1n) return null
+  let lo = 0n
+  let hi = targetMinor
+  while (lo < hi) {
+    const mid = (lo + hi + 1n) / 2n
+    if (at(mid).total <= targetMinor) lo = mid
+    else hi = mid - 1n
+  }
+  if (lo < 1n) return null
+  const best = at(lo)
+  return { ...best, exact: best.total === targetMinor, above: at(lo + 1n) }
+}
+
 export interface FeeBreakdown {
   subtotal: string
   discount: string
