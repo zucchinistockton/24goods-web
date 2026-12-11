@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { linkify } from '../src/chat/linkify'
+import { isPhoneLike, linkify } from '../src/chat/linkify'
 
 const kinds = (s: string, o?: { code?: boolean }) => linkify(s, o).map((x) => `${x.kind}:${x.text}`)
 
@@ -43,6 +43,18 @@ describe('linkify', () => {
     expect(kinds('1  2  3  4  5  6')).toEqual(['text:1  2  3  4  5  6'])
     expect(kinds('1'.repeat(40))).toEqual(['text:' + '1'.repeat(40)])
     expect(kinds('1'.repeat(32))).toEqual(['number:' + '1'.repeat(32)])
+  })
+  it('numbers may start with + (international phone format)', () => {
+    expect(kinds('call +86 138 0013 8000')).toEqual(['text:call ', 'number:+86 138 0013 8000'])
+    expect(kinds('+12345')).toEqual(['text:+12345'])
+  })
+  it('only 7-15 digit numbers count as phone numbers (owner 2026-12-11: Call action)', () => {
+    expect(isPhoneLike('138 0013 8000')).toBe(true)
+    expect(isPhoneLike('+86 138 0013 8000')).toBe(true)
+    expect(isPhoneLike('020-1234-5678')).toBe(true)
+    expect(isPhoneLike('123456')).toBe(false) // a verification code
+    expect(isPhoneLike('6222 0212 3456 7890')).toBe(false) // 16 digits: card / account number
+    expect(isPhoneLike('12+3456789')).toBe(false)
   })
   it('code spans only with the code option', () => {
     expect(kinds('open `https://chatgpt.com/api/auth/session` now')).toEqual([

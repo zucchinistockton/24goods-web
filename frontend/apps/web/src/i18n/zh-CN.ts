@@ -760,6 +760,8 @@ const zhCN: WebMessages = {
     confirmTip: '区块链确认通常需要 1–3 分钟。你可以留在此页，也可以去“我的订单”查看，状态会自动更新。',
     exact: '请按上方显示的精确金额，仅在上述网络转入 USDT。其他网络或金额不会自动到账。',
     viewOrder: '查看订单',
+    openingOrder: '{n} 秒后打开订单…',
+    stayHere: '留在此页',
     loadFail: '无法加载支付信息。',
     simulate: '模拟支付（仅演示）',
     qrAlt: '收款地址二维码',

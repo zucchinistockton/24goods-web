@@ -322,9 +322,82 @@
 .gc-chip-url {
   text-decoration: underline;
 }
-.gc-chip-view {
-  background: var(--gc-primary-bg, #ffd60a);
-  color: var(--gc-primary-fg, #1f1f1f);
+/* a detected email / order no. / number: plain underlined text, a tap opens the action sheet */
+.gc-detect {
+  display: inline;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: inherit;
+  font: inherit;
+  text-decoration: underline;
+  text-decoration-style: dotted;
+  text-underline-offset: 3px;
+  cursor: pointer;
+  overflow-wrap: anywhere;
+  word-break: break-all;
+}
+.gc-sheet-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 3000;
+  display: flex;
+  align-items: flex-end;
+  justify-content: center;
+  background: rgba(0, 0, 0, 0.4);
+}
+.gc-sheet {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  width: 100%;
+  max-width: 480px;
+  padding: 16px 16px calc(16px + env(safe-area-inset-bottom, 0px));
+  border-radius: 16px 16px 0 0;
+  background: var(--gc-card-bg, #fff);
+  color: var(--gc-text, #1f1f1f);
+}
+@media (min-width: 768px) {
+  .gc-sheet-backdrop {
+    align-items: center;
+  }
+  .gc-sheet {
+    max-width: 360px;
+    border-radius: 12px;
+  }
+}
+.gc-sheet-head {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding: 0 4px 4px;
+}
+.gc-sheet-kind {
+  font-size: 0.85em;
+  color: var(--gc-muted, #8a8a8a);
+}
+.gc-sheet-value {
+  font-weight: 600;
+  overflow-wrap: anywhere;
+  word-break: break-all;
+}
+.gc-sheet-btn {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  min-height: 44px;
+  padding: 0 16px;
+  border: 1px solid var(--gc-card-border, rgba(0, 0, 0, 0.08));
+  border-radius: 10px;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  text-decoration: none;
+  cursor: pointer;
+}
+.gc-sheet-cancel {
+  color: var(--gc-muted, #8a8a8a);
 }
 .gc-product-cover {
   flex: none;

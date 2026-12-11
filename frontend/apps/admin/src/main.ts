@@ -24,5 +24,9 @@ app.provide(SMART_TEXT_KEY, {
   confirmOpenUrl: (url: string) =>
     confirmBox(`${url}\n\n${i18n.global.t('chat.smart.openLinkWarn')}`, i18n.global.t('chat.smart.openLinkTitle')),
   toast: (m: string) => toastOk(m),
+  // a tapped email / order no. / number in a chat: the Orders list filtered by it, in a new tab
+  search: (q: string) => {
+    window.open(router.resolve({ name: 'orders', query: { q } }).href, '_blank', 'noopener')
+  },
 })
 app.mount('#app')

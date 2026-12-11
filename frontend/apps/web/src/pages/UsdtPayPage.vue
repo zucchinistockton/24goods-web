@@ -6,6 +6,7 @@ import { copyText, formatPrice, fromMinor, goBack, isApiError, type UsdtPayView 
 import { api } from '../api'
 import ScamNotice from '../components/ScamNotice.vue'
 import { payCheckout, payOrder } from '../lib/orderActions'
+import { paidTarget, usePaidRedirect } from '../lib/paidRedirect'
 import { useSiteStore } from '../stores/site'
 import { showSuccessToast, toastError } from '../ui'
 
@@ -49,6 +50,7 @@ const left = computed(() => {
 const clock = computed(() => `${String(Math.floor(left.value / 60)).padStart(2, '0')}:${String(left.value % 60).padStart(2, '0')}`)
 const paid = computed(() => !!view.value && PAID.has(view.value.status))
 const review = computed(() => view.value?.status === 'manual_review')
+const redirect = usePaidRedirect(paid, no, router)
 const expired = computed(() => !!view.value && !paid.value && !review.value && (view.value.expired || left.value === 0))
 /** Head and tail emphasised (what a wallet shows as `TXyz12…9aBcDe`), middle in groups of 4. */
 const EDGE = 6
@@ -76,7 +78,7 @@ async function copy(text: string) {
   if (await copyText(text)) showSuccessToast(t('pay.copied'))
 }
 function orderLink() {
-  void router.push(isCheckout.value ? '/orders' : `/orders/${encodeURIComponent(no.value)}`)
+  void router.push(paidTarget(no.value))
 }
 async function retry() {
   try {
@@ -103,6 +105,10 @@ async function retry() {
         <p class="net">{{ view.label }} · {{ view.network }}</p>
         <template v-if="paid || review">
           <p class="state ok">{{ paid ? t('pay.confirmed') : t('pay.review') }}</p>
+          <p v-if="paid && redirect.left.value !== null" class="muted redirect">
+            {{ t('pay.openingOrder', { n: redirect.left.value }) }}
+            <button type="button" class="stay" @click="redirect.stay">{{ t('pay.stayHere') }}</button>
+          </p>
           <van-button type="primary" round block @click="orderLink">{{ t('pay.viewOrder') }}</van-button>
         </template>
         <template v-else-if="expired">
@@ -305,5 +311,23 @@ async function retry() {
   .addr {
     transition: none;
   }
+}
+.redirect {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: center;
+  gap: 4px 8px;
+  margin: 0 0 12px;
+}
+.stay {
+  min-height: 44px;
+  padding: 0 8px;
+  border: 0;
+  background: none;
+  color: inherit;
+  font: inherit;
+  text-decoration: underline;
+  cursor: pointer;
 }
 </style>

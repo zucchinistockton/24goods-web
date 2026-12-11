@@ -26,9 +26,18 @@ export const LINKIFY_MAX_LEN = 20_000
 const URL_RE = /https?:\/\/[^\s<>`　-〿一-鿿＀-￯]+/gi
 const TRAIL = new Set(['.', ',', ';', ':', '!', '?', ')', ']', '}', '"', "'", '】', '」', '）', '。', '，'])
 // Alternation order = priority at the same start index: email, order number, long number.
+// A number may start with "+" (international phone format).
 const SMART_RE =
-  /([A-Za-z0-9._%+-]{1,64}@[A-Za-z0-9-]{1,63}(?:\.[A-Za-z0-9-]{1,63})+)|(\bG[A-Z2-7]{12}\b)|(\d(?:[ -]?\d){5,})/g
+  /([A-Za-z0-9._%+-]{1,64}@[A-Za-z0-9-]{1,63}(?:\.[A-Za-z0-9-]{1,63})+)|(\bG[A-Z2-7]{12}\b)|(\+?\d(?:[ -]?\d){5,})/g
 const NUMBER_MAX = 32
+
+/**
+ * A detected number that can be dialled: 7-15 digits (E.164 allows at most 15), optionally "+".
+ * Six-digit codes and card numbers (16+) are not offered "Call".
+ */
+export function isPhoneLike(text: string): boolean {
+  return /^\+?\d{7,15}$/.test(text.replace(/[\s-]/g, ''))
+}
 
 function push(out: Segment[], seg: Segment): void {
   if (!seg.text) return

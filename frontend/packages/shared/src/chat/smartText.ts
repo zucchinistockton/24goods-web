@@ -9,6 +9,8 @@ export interface SmartTextAdapter {
   /** Ask the user to confirm opening an external link; show the FULL url. Resolve true to open. */
   confirmOpenUrl(url: string): Promise<boolean>
   toast(message: string): void
+  /** Optional "Search" action for a detected email / order number / number (staff console). */
+  search?(text: string): void
 }
 
 export const SMART_TEXT_KEY: InjectionKey<SmartTextAdapter> = Symbol('smart-text')
