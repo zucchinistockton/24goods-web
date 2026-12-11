@@ -7,12 +7,14 @@ real one, carries the full card number and the session ``token``: the adapter mu
 Knobs on :class:`MockZzshu`: ``points``, ``create`` (``ok`` | ``lost`` = executed but the answer is
 a 504 | ``queue_full`` | ``bad_gateway`` | ``refuse_region`` | ``refuse_points``),
 ``polls_before_final`` and ``final`` (``success`` | ``failed``). ``orders`` keeps what was
-created; ``creates`` counts every create call (a second one proves a resend).
+created; ``creates`` counts every create call (a second one proves a resend). ``POST
+/tools/subscription-lookup`` answers by ``lookup`` (``lookups`` counts the reads).
 Refuses to start as a server unless ``APP_ENV`` is dev or test.
 """
 
 from __future__ import annotations
 
+import asyncio
 import json
 import os
 import re
@@ -41,6 +43,13 @@ class MockZzshu:
     # the card + session of every create, so tests can assert that none of it leaked
     seen_cards: list[dict[str, Any]] = field(default_factory=list)
     requests: list[tuple[str, str]] = field(default_factory=list)
+    # ``POST /tools/subscription-lookup`` (ADR-060): ``eligible`` | ``ineligible`` | ``active``
+    # (eligible promotion but a live subscription) | ``down`` (the vendor's 50210) | ``garbled``
+    lookup: str = "eligible"
+    lookup_delay_s: float = 0.0
+    lookups: int = 0
+    # every reply carries this e-mail, like the real one: the adapter must never keep it
+    lookup_email: str = "lookup.person@example.com"
 
 
 def _env(code: int, data: Any = None, msg: str = "success") -> dict[str, Any]:
@@ -68,6 +77,8 @@ def create_mock_zzshu(state: MockZzshu | None = None) -> Starlette:
             return create_order(body)
         if path == "/orders/status" and request.method == "POST":
             return order_status(body)
+        if path == "/tools/subscription-lookup" and request.method == "POST":
+            return await subscription_lookup(body)
         return err(404, 40400, "not found")
 
     def create_order(body: dict[str, Any]) -> JSONResponse:
@@ -146,6 +157,50 @@ def create_mock_zzshu(state: MockZzshu | None = None) -> Starlette:
                     # like the real reply: the full card number and the session come back
                     PAN_FIELD: o["card"]["cardNumber"],
                     "token": o["token"],
+                },
+            )
+        )
+
+    async def subscription_lookup(body: dict[str, Any]) -> JSONResponse:
+        tok = body.get("token")
+        if isinstance(tok, str):
+            try:
+                tok = json.loads(tok)
+            except ValueError:
+                tok = None
+        if (
+            not isinstance(tok, dict)
+            or not tok.get("accessToken")
+            or not (tok.get("account") or {}).get("id")
+        ):
+            return err(400, 40020, "bad session")
+        mock.lookups += 1
+        if mock.lookup_delay_s:
+            await asyncio.sleep(mock.lookup_delay_s)
+        if mock.lookup == "down":
+            return err(502, 50210, "official subscription api failed")
+        if mock.lookup == "garbled":
+            return JSONResponse(_env(0, {"ok": True, "plus_half": "?"}))
+        eligible = mock.lookup in ("eligible", "active")
+        card = {
+            "plan_type": "plus" if mock.lookup == "active" else "free",
+            "active": mock.lookup == "active",
+            "subscription_id": "sub_mock_1" if mock.lookup == "active" else None,
+            "promo_id": "plus-3-months-50-pct-off" if eligible else None,
+        }
+        return JSONResponse(
+            _env(
+                0,
+                {
+                    "ok": True,
+                    "email": mock.lookup_email,
+                    "user_id": "user-1",
+                    "session_plan": card["plan_type"],
+                    "account_count": 1,
+                    "plus_half": "\u6709\u8d44\u683c" if eligible else "\u65e0\u8d44\u683c",
+                    "plus_half_id": "plus-3-months-50-pct-off" if eligible else "",
+                    "accounts": [card],
+                    "steps": [{"title": "lookup", "detail": mock.lookup_email, "ok": True}],
                 },
             )
         )

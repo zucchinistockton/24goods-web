@@ -919,3 +919,43 @@ while the regular direct top-up plans (`upstream_direct` account pre-check) alre
 **Consequences.** Guests buy half-price plans without registering. Probing sessions through the check costs one proof
 of work per attempt and is capped per address and network regardless of how many guest accounts are minted. A shared
 address (carrier NAT, an office) hosts at most 3 guest checks per 10 minutes; registered buyers there are not affected.
+
+### ADR-060: zzshu subscription lookup as fallback and shadow of the half-price preflight (issue #131, 2026-12-11)
+
+**Context.** The `vendor_preflight` half-price check reads ZovoCard's direct preflight: an account is eligible when
+the preflight quotes the `*_half` plan (an inference, never confirmed by the vendor). In production the preflight
+once quoted nothing for a free account (`plan_not_quoted`, possibly a false negative) and once hung for 40 s
+(`timeout_after_send`). The standby supplier zzshu documents a read-only, free subscription lookup
+(`POST /tools/subscription-lookup`) that answers ChatGPT Plus half-price eligibility explicitly. Fulfilment of
+half-price plans stays at ZovoCard (zzshu does not sell them here).
+
+**Decision (owner, 2026-12-10: "fallback + shadow").**
+- **ZovoCard decides.** It runs the order and enforces the plan once more at execution.
+- **Fallback.** When ZovoCard could not answer (timeout, vendor or transport error), zzshu's lookup decides:
+  `passed` / `ineligible` / `session_invalid`. The row's `detail` records `via: zzshu` and the primary's reason.
+  - There is no fallback when the order could not run at ZovoCard anyway (`no_source`, `not_configured`,
+    `not_supported`, `invalid_offer`).
+  - When both are unavailable, the outcome stays the primary's, with `detail.standby` = the standby's reason.
+- **Shadow.** On ZovoCard's `plan_not_quoted`, zzshu's verdict is stored as `detail.shadow` and logged
+  (`half-check shadow ...`); the refusal stands.
+- **Final answers.** Every other ZovoCard answer (pass, other refusals, a rejected session) is final, and zzshu is
+  not asked. The buyer's session goes to the second vendor only in these two cases.
+- **Standby selection.** The standby is the platform tenant's enabled `zzshu` supplier. It needs no offer for the
+  product.
+- **`gpt` / `plus_half` only.** The lookup knows no other promotion.
+- **Verdict parsing.**
+  - Eligible = the vendor's `plus_half` flag ("eligible" literal) or a matched promotion id, AND no active
+    subscription card. A subscriber cannot take the offer now.
+  - Anything unreadable is `unavailable`, never a pass.
+  - Only the verdict fields are read; the reply's e-mail, ids and subscription details are dropped.
+  - Vendor `40020` (not a full session document) maps to `session_invalid`.
+- **Timeouts.** The ZovoCard read gets 20 s (was the 45 s probe timeout) and zzshu 15 s, both well inside the API's
+  60 s call (`APP_HALF_CHECK_TIMEOUT_S`, `APP_HALF_CHECK_STANDBY_TIMEOUT_S`).
+
+**Consequences.**
+- A ZovoCard outage no longer blocks half-price buyers while zzshu answers. A wrong zzshu "eligible" costs a refund,
+  not money: ZovoCard refuses the execution before any charge.
+- Whether ZovoCard's "not quoted" is a false negative can be measured before changing the rule:
+  `SELECT reason, detail->'shadow'->>'status', count(*) FROM half_price_checks
+  WHERE detail ? 'shadow' GROUP BY 1, 2`.
+- The verdict rule for zzshu is read from its documentation only (unverified against a live account, [I]).

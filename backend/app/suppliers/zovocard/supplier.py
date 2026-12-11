@@ -25,6 +25,7 @@ from app.suppliers.base import (
     Capability,
     CardOpenState,
     FundingPolicy,
+    HalfCheck,
     JobSpec,
     LedgerRow,
     Money,
@@ -70,18 +71,6 @@ class RegistryEntry:
     checkout_currency: str | None = None
     checkout_amount_minor: int | None = None
     service_fee_usd_minor: int | None = None
-
-
-@dataclass(frozen=True)
-class HalfCheck:
-    """Outcome of :meth:`ZovoCardSupplier.half_price_check` (no secret in it)."""
-
-    status: str  # eligible | ineligible | session_invalid | unavailable
-    reason: str = ""
-    quote: tuple[int, str, int] | None = None  # (amount minor, currency, exponent)
-    account_mask: str | None = None
-    current_plan: str | None = None
-    promotions: tuple[str, ...] = ()
 
 
 @dataclass(frozen=True)

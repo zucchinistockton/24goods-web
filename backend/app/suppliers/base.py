@@ -407,6 +407,19 @@ class ProbeReport:
 
 
 @dataclass(frozen=True)
+class HalfCheck:
+    """Outcome of a supplier's ``half_price_check`` (ZovoCard preflight, zzshu subscription lookup):
+    no secret and no account identity in it."""
+
+    status: str  # eligible | ineligible | session_invalid | unavailable
+    reason: str = ""
+    quote: tuple[int, str, int] | None = None  # (amount minor, currency, exponent)
+    account_mask: str | None = None
+    current_plan: str | None = None
+    promotions: tuple[str, ...] = ()
+
+
+@dataclass(frozen=True)
 class SupplierEvent:
     """A verified webhook event (M2). ``payload`` is already masked (no PAN, no OTP)."""
 
