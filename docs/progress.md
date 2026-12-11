@@ -6,6 +6,10 @@ Update this file in every PR. Phases are defined in [review-v2.md §8](review-v2
 
 **Hand-off 2026-11-18 (after PR #49; the owner's order #29 → #30 → #31 is done on the demo). START HERE.**
 
+- **2026-12-11 flaky typing-limit test fixed (`test/typing-limit-clock`, test only).** The chat typing limit is a
+  fixed 3 s window; two requests that straddled a window edge both passed, so
+  `test_typing_authz_rate_limit_and_event` failed now and then (CI run on PR #142). The test now freezes the
+  limiter clock, as the redemption log-budget tests do.
 - **2026-12-11 Batch 4 PR11: buyer-risk panel in the staff inbox (`feat/inbox-buyer-risk`, issue #133 §6, ADR-065).**
   `GET /admin/users/{id}/risk` returns, from stored data only: the account facts, the buyer's order counts (paid,
   awaiting payment, expired / cancelled unpaid, held, refunded, paid total), up to 5 addresses from the last 30 days
