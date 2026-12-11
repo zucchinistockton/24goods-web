@@ -144,6 +144,8 @@ const zhCN: MessageSchema = {
     ip_blocked: '访问被拒绝',
     fee_channel_mismatch: '手续费已变化，请重试',
     channel_unavailable: '该支付方式暂不可用，请选择其他方式',
+    channel_not_allowed: '该商品不支持此支付方式，请选择其他方式',
+    channel_conflict_in_cart: '这些商品没有共同可用的支付方式，请分开结算',
     payment_pending_check: '支付服务商响应较慢，请一分钟后重试。',
     channel_unreachable: '该支付方式当前暂不可用，请选择其他支付方式。',
     too_many_unpaid: '未支付订单过多，请先支付或取消一个，或等待其过期',

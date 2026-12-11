@@ -3,8 +3,10 @@ import { computed, reactive, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import type { UploadRequestOptions } from 'element-plus'
 import {
+  CRYPTO_CHANNEL_IDS,
   compareAmount,
   compressImage,
+  cryptoChannelLabel,
   errorI18nKey,
   imageExtension,
   isAcceptedImage,
@@ -112,7 +114,7 @@ async function autofill(kind: 'url' | 'paste') {
 
 const props = defineProps<{ modelValue: boolean; product: AdminProduct | null; categories: Category[]; prefill?: ProductPrefill | null; defaultEtaHours?: number }>()
 const emit = defineEmits<{ 'update:modelValue': [v: boolean]; saved: [p: AdminProduct] }>()
-const { t } = useI18n()
+const { t, locale } = useI18n()
 
 const tab = ref<'en' | 'zh-CN'>('en')
 const usageTab = ref<'en' | 'zh-CN'>('en')
@@ -153,6 +155,14 @@ const manualStock = ref<number | null>(1) // manual only; empty = unlimited
 const pre = reactive({ on: false, min: 1, max: 3, ends: '' as string, noteEn: '', noteZh: '' })
 const cost = ref('')
 const sourceUrl = ref('')
+/** ADR-063: the only payment channels this product may be paid with; empty = every enabled one. */
+const payChannels = ref<string[]>([])
+const channelOptions = computed(() =>
+  ['zpay_alipay', ...CRYPTO_CHANNEL_IDS].map((id) => ({
+    id,
+    label: id === 'zpay_alipay' ? t('payChannel.zpay_alipay') : (cryptoChannelLabel(id, locale.value) ?? id),
+  })),
+)
 const biTab = ref<'en' | 'zh-CN'>('en')
 const biPreviewPrompt = computed(() => promptChips(form.bi.prompt_i18n[biTab.value] || form.bi.prompt_i18n.en || ''))
 const biPreviewTitle = computed(() => form.bi.title_i18n[biTab.value] || form.bi.title_i18n.en || t('products.bi.defaultTitle'))
@@ -218,6 +228,7 @@ watch(
     eta.value = p ? (p.delivery_eta_hours ?? null) : d ? (props.defaultEtaHours ?? 24) : null
     cost.value = p?.cost_minor != null ? minorToYuan(p.cost_minor) : d?.cost_minor != null ? minorToYuan(d.cost_minor) : ''
     sourceUrl.value = p?.source_url ?? d?.source_url ?? ''
+    payChannels.value = [...(p?.pay_channels ?? [])]
     const asf = afterSalesToForm(p?.after_sales_hours, p?.after_sales_months)
     asUnit.value = asf.unit
     asValue.value = asf.value
@@ -301,7 +312,15 @@ function validate(): boolean {
   return Object.keys(e).length === 0
 }
 
-function payload(): AdminProductInputV3 & { preorder: AdminPreorder | null; manual_stock: number | null; buyer_input: BuyerInputForm; delivery_eta_hours: number | null; cost_minor: number | null; source_url: string | null } {
+function payload(): AdminProductInputV3 & {
+  preorder: AdminPreorder | null
+  manual_stock: number | null
+  buyer_input: BuyerInputForm
+  delivery_eta_hours: number | null
+  cost_minor: number | null
+  source_url: string | null
+  pay_channels: string[] | null
+} {
   const usage = { en: form.usage_en.trim(), 'zh-CN': form.usage_zh.trim() }
   const trim = (o: { en: string; 'zh-CN': string }) => ({ en: o.en.trim(), 'zh-CN': o['zh-CN'].trim() })
   return {
@@ -319,6 +338,7 @@ function payload(): AdminProductInputV3 & { preorder: AdminPreorder | null; manu
     delivery_eta_hours: form.delivery_mode === 'manual' ? eta.value : null,
     cost_minor: cost.value.trim() ? yuanToMinor(cost.value) : null,
     source_url: sourceUrl.value.trim() || null,
+    pay_channels: payChannels.value.length ? [...payChannels.value] : null,
     // the fallback text is the English labels (the source locale), else the Chinese ones
     delivery_format: joinFormat(labels.value, form.separator) ?? joinFormat(labelsZh.value, form.separator),
     delivery_format_i18n: { en: joinFormat(labels.value, form.separator) ?? '', 'zh-CN': joinFormat(labelsZh.value, form.separator) ?? '' },
@@ -488,6 +508,21 @@ async function removeImage(url: string) {
         <el-form-item :label="`${t('products.form.floorPrice')} (${form.currency})`" :error="errors.floor_price" required>
           <el-input v-model="form.floor_price" inputmode="decimal" placeholder="15.00" />
           <div class="hint muted">{{ t('products.form.floorHint') }}</div>
+        </el-form-item>
+        <el-form-item :label="t('products.form.payChannels')">
+          <el-select
+            v-model="payChannels"
+            multiple
+            clearable
+            filterable
+            collapse-tags
+            collapse-tags-tooltip
+            :placeholder="t('products.form.payChannelsAll')"
+            class="pay-channels"
+          >
+            <el-option v-for="c in channelOptions" :key="c.id" :value="c.id" :label="c.label" />
+          </el-select>
+          <div class="hint muted">{{ t('products.form.payChannelsHint') }}</div>
         </el-form-item>
         <el-form-item :label="t('products.form.deliveryMode')">
           <el-radio-group v-model="form.delivery_mode" :disabled="!isNew">
@@ -754,6 +789,9 @@ async function removeImage(url: string) {
 }
 .af {
   margin-bottom: 12px;
+}
+.pay-channels {
+  width: 100%;
 }
 .grid {
   display: grid;

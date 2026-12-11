@@ -33,7 +33,7 @@ import FeeLines from '../components/FeeLines.vue'
 import PreorderBadge from '../components/PreorderBadge.vue'
 import ManualPromise from '../components/ManualPromise.vue'
 import PayChannelPicker from '../components/PayChannelPicker.vue'
-import { cancelPending, payCheckout, payOrder } from '../lib/orderActions'
+import { allowedOf, cancelPending, payCheckout, payOrder } from '../lib/orderActions'
 import { dropAccessCode, readAccessCode } from '../lib/attribution'
 import { openSupport as support } from '../lib/support'
 import DirectOrderPanel from '../components/DirectOrderPanel.vue'
@@ -135,6 +135,7 @@ onBeforeUnmount(() => {
   offs.forEach((off) => off())
   clearInterval(timer)
   site.orderStoreName = null
+  site.restrict(null)
   secrets.value = []
 })
 
@@ -218,7 +219,7 @@ async function payTogether() {
   paying.value = true
   unreachable.value = false
   try {
-    await payCheckout(no)
+    await payCheckout(no, checkout.value ? allowedOf(checkout.value.channel_totals) : undefined)
   } catch (e) {
     noteUnreachable(e)
     void fetchOrder(true)
@@ -259,6 +260,17 @@ async function cancelIt() {
 // ---- combined checkout (siblings) ----
 const checkout = ref<CheckoutView | null>(null)
 const siblings = ref<Order[]>([])
+/** ADR-063: offer only the channels the server priced for this order / its checkout. */
+watch(
+  () => {
+    const o = order.value
+    if (o?.status !== 'pending_payment') return null
+    // a checkout member: the checkout's channels once loaded, the order's own until then
+    return (o.checkout_no ? (checkout.value?.channel_totals ?? o.channel_totals) : o.channel_totals) ?? null
+  },
+  (ct) => site.restrict(ct ? Object.keys(ct) : null),
+  { immediate: true },
+)
 watch(
   () => order.value?.checkout_no,
   async (no) => {

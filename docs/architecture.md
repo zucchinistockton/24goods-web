@@ -1018,6 +1018,43 @@ the channel fee is added at checkout (`fee = ceil(net * permille / 1000)`, optio
 - Staff get the exact list price for a buyer total, or are told it cannot be hit exactly.
 - A change of the server's fee rule fails the parity test until the shared helper follows.
 
+### ADR-063: Payment channels per product (issue #132 §1, 2026-12-11)
+
+**Context.** Payment channels and their fees were set for the whole shop only. Issue #132 asks to keep high-value
+items off fiat channels (Alipay chargebacks and account freezes), e.g. "USDT only" for an expensive plan. The issue
+also proposes per-variant lists, per-channel amount caps and per-product fee overrides.
+
+**Decision.**
+- **Data.** `products.pay_channels` (`text[]`, migration 0046): `NULL` (every existing row) = every channel the shop
+  has switched on; a list narrows the product to those channels. The API accepts known channel ids only and
+  stores them de-duplicated in display order; `[]` / `null` clears the list. The database refuses an empty array.
+- **Resolution.** Allowed channels = enabled ∩ the product's list. An order uses its product's list; a cart or
+  checkout uses the intersection over its lines. The list is read at pay time, so narrowing a product also governs
+  its unpaid orders.
+- **Enforcement on every payment-initiation path** (`app/modules/orders/paychannels.py`):
+  - Buy-now, quote and reseller orders are priced with the first enabled channel the product allows; none = 503.
+  - `POST /checkout` and `POST /orders/{ref}/pay` / `POST /checkouts/{no}/pay` refuse a channel outside the list:
+    422 `channel_not_allowed`, with `allowed` (comma-separated ids). Nothing is re-priced or switched.
+  - Lines with no channel in common: 422 `channel_conflict_in_cart` (check them out separately).
+  - With the payment challenge on, the same check runs before the PoW is issued and before the reservation is
+    taken, so a refused channel never leaves the payment "uncertain".
+- **Views.**
+  - `channel_totals` (order, checkout, cart quote) lists only the allowed channels; buyer apps offer exactly those.
+  - Product payloads and cart lines carry `pay_channels`; the cart quote carries `channel_conflict`.
+- **Console.** The product dialog has a "Payment methods" multi-select (empty = every switched-on method).
+- **Not built** (owner plan 2026-12-10): per-variant lists, per-channel min / max amounts, per-product fee
+  overrides. Those need cart fee maths and ledger changes; there is no evidence yet that they are needed.
+
+**Consequences.**
+- A product limited to channels that are all switched off cannot be ordered until one is switched on (buy-now
+  refuses it before any vendor call).
+- If staff narrow products after a checkout exists so that its members share no channel, that checkout can only be
+  cancelled: members are never paid on their own.
+- The storefront picks the channel to pay with from the server's `channel_totals` of the order or checkout being
+  paid, never from what the page last showed. The server stays the only authority.
+Rollback: the previous release ignores the column (the downgrade drops it); restricted products then accept every
+enabled channel again.
+
 ### ADR-064: Anti-scam notice with every payment QR (issue #133 §5, 2026-12-11)
 
 **Context.** In triangle fraud, a scammer forwards a shop's payment QR code or pay link to a victim (a "refund", a

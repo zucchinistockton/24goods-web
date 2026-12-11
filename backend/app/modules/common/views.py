@@ -110,6 +110,8 @@ def product_summary(
         "buyer_input": public_config(p.buyer_input, lang),
         # pre-order window shown before paying (U10); None when not a (current) pre-order
         "preorder": preorder_svc.public_view(p, lang),
+        # ADR-063: the only channels this item can be paid with (None = any the shop offers)
+        "pay_channels": p.pay_channels,
     }
 
 
@@ -206,6 +208,7 @@ def admin_product_view(p: Product, stock: int | None) -> dict[str, Any]:
         "source_url": p.source_url,
         "archived_at": iso(p.archived_at),
         "preorder": p.preorder,
+        "pay_channels": p.pay_channels,  # None = every enabled channel (ADR-063)
     }
 
 

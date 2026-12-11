@@ -12,7 +12,8 @@ Framework-free: the fee maths is integer-only and shared by orders, checkouts an
 
 from __future__ import annotations
 
-from dataclasses import dataclass
+from collections.abc import Collection, Iterable
+from dataclasses import dataclass, replace
 from decimal import Decimal
 from typing import Any
 
@@ -142,24 +143,46 @@ def channel_cfg(
     )
 
 
-def entry_cfg(tenant_settings: dict[str, Any] | None) -> ChannelCfg:
+# ---- per-product allow-lists (issue #132 §1, ADR-063) ------------------------------------
+# ``allow`` is the set of channel ids the item(s) may be paid with; ``None`` = no restriction.
+# An empty set means the items of one cart have no channel in common.
+Allow = Collection[str] | None
+
+
+def permitted(channel: str, allow: Allow) -> bool:
+    return allow is None or channel in allow
+
+
+def intersect(lists: Iterable[Collection[str] | None]) -> frozenset[str] | None:
+    """The channels every item allows (``None`` when no item restricts its channels)."""
+    out: frozenset[str] | None = None
+    for one in lists:
+        if one is None:
+            continue
+        out = frozenset(one) if out is None else out & frozenset(one)
+    return out
+
+
+def entry_cfg(tenant_settings: dict[str, Any] | None, allow: Allow = None) -> ChannelCfg:
     """Channel used to price an order/checkout BEFORE the buyer picks one (fee is re-applied at
-    pay time): the default channel if enabled, else the first enabled one, else the default
-    (disabled)."""
+    pay time): the default channel if enabled, else the first enabled one the item(s) allow,
+    else the default marked disabled (nothing can be paid)."""
     for cid in LABELS:
         cfg = channel_cfg(tenant_settings, cid)
-        if cfg.enabled:
+        if cfg.enabled and permitted(cid, allow):
             return cfg
-    return channel_cfg(tenant_settings, DEFAULT_CHANNEL)
+    return replace(channel_cfg(tenant_settings, DEFAULT_CHANNEL), enabled=False)
 
 
-def channel_by_id(tenant_settings: dict[str, Any] | None, channel: str | None) -> ChannelCfg:
-    """The buyer-selected channel if it is enabled, else the entry channel (H)."""
-    if channel in LABELS:
+def channel_by_id(
+    tenant_settings: dict[str, Any] | None, channel: str | None, allow: Allow = None
+) -> ChannelCfg:
+    """The buyer-selected channel if it is enabled and allowed, else the entry channel (H)."""
+    if channel in LABELS and permitted(channel, allow):
         cfg = channel_cfg(tenant_settings, channel)
         if cfg.enabled:
             return cfg
-    return entry_cfg(tenant_settings)
+    return entry_cfg(tenant_settings, allow)
 
 
 def lines_totals(
@@ -176,12 +199,13 @@ def lines_totals(
 
 
 def totals_by_channel(
-    tenant_settings: dict[str, Any] | None, lines: list[tuple[int, int]]
+    tenant_settings: dict[str, Any] | None, lines: list[tuple[int, int]], allow: Allow = None
 ) -> dict[str, dict[str, Any]]:
-    """Server truth per enabled channel: ``{id: {fee_minor, amount_minor, fee_rate}}``."""
+    """Server truth per enabled (and allowed) channel: ``{id: {fee_minor, amount_minor,
+    fee_rate}}``. The buyer apps offer exactly these channels."""
     out: dict[str, dict[str, Any]] = {}
     for c in all_channels(tenant_settings):
-        if not c.enabled:
+        if not c.enabled or not permitted(c.id, allow):
             continue
         fee, total = lines_totals(c.permille, lines, c.whole)
         out[c.id] = {"fee_minor": fee, "amount_minor": total, "fee_rate": fee_rate(c.permille)}

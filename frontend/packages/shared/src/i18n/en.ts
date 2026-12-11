@@ -146,6 +146,8 @@ export default {
     ip_blocked: 'Access denied',
     fee_channel_mismatch: 'Payment fee changed, please retry',
     channel_unavailable: 'This payment method is not available right now. Please pick another.',
+    channel_not_allowed: 'This item cannot be paid with this payment method. Please pick another.',
+    channel_conflict_in_cart: 'These items cannot be paid with the same payment method. Please check them out separately.',
     payment_pending_check: 'The payment provider is slow to answer. Please try again in a minute.',
     channel_unreachable: 'This payment method is unavailable right now. Please choose another method.',
     too_many_unpaid: 'You have too many unpaid orders. Pay or cancel one first, or wait for it to expire.',

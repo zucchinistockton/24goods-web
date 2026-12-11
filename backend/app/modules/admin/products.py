@@ -71,6 +71,7 @@ def _summary(p: Product) -> dict[str, Any]:
         "manual_stock": p.manual_stock,
         "preorder": p.preorder,
         "redeem_url": p.redeem_url,
+        "pay_channels": p.pay_channels,
         "archived_at": p.archived_at.isoformat() if p.archived_at else None,
     }
 
@@ -166,6 +167,7 @@ async def create(
         created_by=admin.id,
         delivery_format=body.delivery_format,
         delivery_format_i18n=body.delivery_format_i18n,
+        pay_channels=body.pay_channels,
         delivery_separator=body.delivery_separator,
         redeem_url=body.redeem_url,
         usage_i18n=body.usage_i18n,
@@ -263,6 +265,7 @@ async def patch(
         "cost_minor",
         "source_url",
         "manual_stock",
+        "pay_channels",  # null / [] = every enabled channel (ADR-063)
     ):
         if key in data:
             setattr(p, key, data[key])

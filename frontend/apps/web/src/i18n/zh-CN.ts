@@ -743,6 +743,8 @@ const zhCN: WebMessages = {
       order: '订单 {no} · {amount}',
       body: '如果这个付款码或链接是别人发给你的（"退款"、刷单兼职、朋友或卖家让你代付），请立即停止：这是诈骗。{store} 绝不会让你替他人付款。',
     },
+    onlyThese: '该商品仅支持以下支付方式：{methods}',
+    noneCommon: '所选商品没有共同可用的支付方式，请分开结算或联系客服',
     rate: '手续费 {rate}',
     usdtTitle: 'USDT 支付',
     network: '网络',

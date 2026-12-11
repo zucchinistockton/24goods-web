@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onMounted, ref } from 'vue'
+import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { useRouter } from 'vue-router'
 import { useI18n } from 'vue-i18n'
 import { ProductThumb } from '@24goods/shared/ui'
@@ -25,7 +25,7 @@ import PowStatus from '../components/PowStatus.vue'
 import { isPowAbort } from '../composables/usePow'
 import { useEnsureAccount } from '../composables/useEnsureAccount'
 import { recalledSrc, stashAccessCode } from '../lib/attribution'
-import { channelId } from '../lib/orderActions'
+import { allowedOf, channelId } from '../lib/orderActions'
 import { CART_MAX_QTY, useCartStore, type CartLine } from '../stores/cart'
 import { useAuthStore } from '../stores/auth'
 import { useSiteStore } from '../stores/site'
@@ -56,6 +56,20 @@ function toRow(l: CartLine) {
   return { line: l, q, available: !off, loaded: !!q }
 }
 const rows = computed(() => cart.availableLines.map(toRow))
+/** ADR-063: the channels every selected line allows (null = no line restricts its channels). */
+const payAllowed = computed<string[] | null>(() => {
+  let out: string[] | null = null
+  for (const l of cart.payable) {
+    const ids = cart.quoteByProduct.get(l.key)?.pay_channels
+    if (!ids) continue
+    out = out === null ? [...ids] : out.filter((x) => ids.includes(x))
+  }
+  return out
+})
+watch(payAllowed, (ids) => site.restrict(ids), { immediate: true })
+onBeforeUnmount(() => site.restrict(null))
+/** No channel can pay all selected lines: they are checked out separately. */
+const noChannel = computed(() => payAllowed.value !== null && !!site.channels && !site.offered?.length)
 /** U10: lines being paid that are pre-orders; the buyer confirms their windows once, before checkout. */
 const hasPreorder = computed(() => cart.payable.some((l) => !!cart.quoteByProduct.get(l.key)?.preorder))
 const preorderOk = ref(false)
@@ -186,6 +200,10 @@ async function checkout() {
     showToast(t('cart.nothingSelected'))
     return
   }
+  if (noChannel.value) {
+    showToast(t('pay.noneCommon'))
+    return
+  }
   if (!auth.loggedIn && !site.features.guest_checkout) {
     void router.push({ name: 'login', query: { redirect: '/cart' } })
     return
@@ -235,7 +253,8 @@ async function submit() {
       firstOrder ??= o.id
     }
     cart.removeMany(chosen.map((l) => l.key))
-    const { pay_url } = await api.checkout.pay(checkoutNo, await channelId())
+    // the checkout's own channels (ADR-063): the cart's restriction is gone once its lines are removed
+    const { pay_url } = await api.checkout.pay(checkoutNo, await channelId(allowedOf(r.checkout.channel_totals)))
     const safe = safePayUrl(pay_url)
     if (!safe) throw new Error('unsafe pay_url')
     window.location.assign(safe)

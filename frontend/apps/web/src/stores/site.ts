@@ -56,14 +56,42 @@ export const useSiteStore = defineStore('site', () => {
       /* private mode / blocked storage: the pick just isn't remembered */
     }
   }
-  /** Channel used for pay + fee display: the pick if still enabled, else Alipay, else the first enabled. */
-  const channel = computed<PaymentChannel | null>(
-    () =>
-      channels.value?.find((c) => c.id === selectedId.value) ??
-      channels.value?.find((c) => c.id === DEFAULT_PAY_CHANNEL) ??
-      channels.value?.[0] ??
-      null,
+  /**
+   * ADR-063: the item on screen may be payable with only some channels (product `pay_channels`,
+   * or the server's per-order / per-cart `channel_totals` keys). Set by the page showing it,
+   * cleared when it leaves; null = every enabled channel. A convenience only: the server refuses
+   * any other channel.
+   */
+  const allowed = ref<string[] | null>(null)
+  function restrict(ids: string[] | null | undefined): void {
+    allowed.value = ids ? [...ids] : null
+  }
+  const offered = computed<PaymentChannel[] | null>(() => {
+    const ids = allowed.value
+    return ids && channels.value ? channels.value.filter((c) => ids.includes(c.id)) : channels.value
+  })
+  /** Fewer channels than the shop offers can be used for the item on screen. */
+  const restricted = computed(
+    () => !!offered.value && !!channels.value && offered.value.length < channels.value.length,
   )
+  /** The pick if it is in `list`, else Alipay, else the first one (the server prices the same way). */
+  function pickIn(list: PaymentChannel[] | null): PaymentChannel | null {
+    return (
+      list?.find((c) => c.id === selectedId.value) ??
+      list?.find((c) => c.id === DEFAULT_PAY_CHANNEL) ??
+      list?.[0] ??
+      null
+    )
+  }
+  /** Channel used for pay + fee display: the pick if still offered, else Alipay, else the first offered. */
+  const channel = computed<PaymentChannel | null>(() => pickIn(offered.value))
+  /**
+   * Channel to pay an order / checkout with, given the ids the server priced for it (its
+   * `channel_totals` keys): independent of the page's own restriction. null ids = the page's offer.
+   */
+  function pickFor(ids: string[] | null): PaymentChannel | null {
+    return pickIn(ids ? (channels.value?.filter((c) => ids.includes(c.id)) ?? null) : offered.value)
+  }
   const permille = computed(() => channel.value?.permille ?? 0)
   const feeWhole = computed(() => channel.value?.fee_whole === true)
   /** Feature toggles: everything defaults to on (older backends / not loaded yet), resellers to off. */
@@ -102,6 +130,10 @@ export const useSiteStore = defineStore('site', () => {
     site,
     channels,
     channel,
+    offered,
+    restricted,
+    restrict,
+    pickFor,
     selectedId,
     select,
     permille,

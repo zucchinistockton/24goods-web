@@ -43,7 +43,7 @@ from app.modules.common.orderviews import channel_totals_view, order_views
 from app.modules.common.vcc import ensure_sellable, vcc_sales_enabled
 from app.modules.common.views import iso
 from app.modules.content.site import tenant_settings
-from app.modules.orders import halfcheck
+from app.modules.orders import halfcheck, paychannels
 from app.modules.orders.service import (
     broadcast_order,
     check_channel,
@@ -59,6 +59,7 @@ from app.modules.payments.channels import (
     channel_by_id,
     fee_rate,
     fee_whole,
+    intersect,
     is_usdt,
     split_amount,
     totals_by_channel,
@@ -93,8 +94,6 @@ async def quote_cart(
     evaluated read-only (no lock, no reservation): the result is shown, never trusted."""
     ts = await tenant_settings(db, tenant_id)
     require_feature(ts, "cart")
-    cfg = channel_by_id(ts, channel)
-    fallback = bool(channel) and cfg.id != channel  # requested channel is off: flagged
     pricer = await Pricer.load(db, storefront)
     ids = list({i.product_id for i in items})
     products = {
@@ -209,8 +208,14 @@ async def quote_cart(
                 "line_subtotal": fmt(line_sub),
                 "discount_minor": 0,
                 "preorder": preorder_svc.public_view(p, lang),
+                # ADR-063: the payment channels this item may be paid with (None = any enabled)
+                "pay_channels": list(p.pay_channels) if p.pay_channels else None,
             }
         )
+    # ADR-063: only channels every available line allows; none in common = check out separately
+    allow = intersect(prod.pay_channels for _i, prod, _s in avail)
+    cfg = channel_by_id(ts, channel, allow)
+    fallback = bool(channel) and cfg.id != channel  # requested channel is off: flagged
     promo: dict[str, Any] | None = None
     alloc = [0] * len(avail)
     if promo_code and promo_code.strip():
@@ -256,9 +261,13 @@ async def quote_cart(
         "total": fmt(subtotal - discount + fee),
         "channel": cfg.id,
         "channel_fallback": fallback,
-        # per enabled channel, per-line ceiling (identical to create_checkout)
+        # the lines have no payment method in common: the cart cannot be checked out as one
+        "channel_conflict": allow is not None and not allow,
+        # per enabled + allowed channel, per-line ceiling (identical to create_checkout)
         "channel_totals": channel_totals_view(
-            totals_by_channel(ts, [(sub, d) for (_i, _p, sub), d in zip(avail, alloc, strict=True)])
+            totals_by_channel(
+                ts, [(sub, d) for (_i, _p, sub), d in zip(avail, alloc, strict=True)], allow
+            )
         ),
         "currency": currency,
         "promo": promo,
@@ -286,6 +295,17 @@ async def checkout_views(db: AsyncSession, cos: list[Checkout]) -> list[dict[str
         t: await tenant_settings(db, t)
         for t in {c.tenant_id for c in cos if c.status == "pending_payment"}
     }
+    # ADR-063: a pending checkout offers only the channels all its products allow
+    pending = {c.id for c in cos if c.status == "pending_payment"}
+    pids = {o.product_id for o in rows if o.product_id and o.checkout_id in pending}
+    lists: dict[uuid.UUID, list[str] | None] = {}
+    if pids:
+        found = await db.execute(
+            select(Product.id, Product.pay_channels).where(
+                Product.id.in_(pids), Product.tenant_id.in_({c.tenant_id for c in cos})
+            )
+        )
+        lists = dict(found.tuples().all())
     out = []
     for c in cos:
         os_ = by.get(c.id, [])
@@ -305,7 +325,9 @@ async def checkout_views(db: AsyncSession, cos: list[Checkout]) -> list[dict[str
                 "channel": c.channel,
                 "channel_totals": channel_totals_view(
                     totals_by_channel(
-                        ts_cache[c.tenant_id], [(o.subtotal_minor, o.discount_minor) for o in os_]
+                        ts_cache[c.tenant_id],
+                        [(o.subtotal_minor, o.discount_minor) for o in os_],
+                        intersect(lists.get(o.product_id) for o in os_ if o.product_id),
                     )
                 )
                 if c.status == "pending_payment" and os_
@@ -403,7 +425,12 @@ async def create_checkout(
             await db.refresh(p, ["manual_stock"])
             if p.manual_stock is not None and p.manual_stock < want[pid]:
                 raise OutOfStock("Not enough stock", extra={"product_id": str(pid)})
-    cfg = channel_by_id(await tenant_settings(db, buyer.tenant_id), channel)
+    # ADR-063: the channels every product of the cart allows (none in common: 422)
+    allow = intersect(p.pay_channels for p in products.values())
+    paychannels.require_common(allow)
+    if channel:
+        paychannels.require(channel, allow)
+    cfg = channel_by_id(await tenant_settings(db, buyer.tenant_id), channel, allow)
     if channel and cfg.id != channel:
         raise ChannelUnavailable("Payment channel is not available")  # never a silent re-price
     if not cfg.enabled:
@@ -618,7 +645,8 @@ async def pay_checkout(
         raise Unavailable("Payment channel not configured")
     if not usdt and not await gateways.configured(db, res, user.tenant_id):
         raise Unavailable("Payment channel not configured")
-    permille = await check_channel(db, co.tenant_id, channel)
+    allow = await paychannels.for_products(db, co.tenant_id, [o.product_id for o in orders])
+    permille = await check_channel(db, co.tenant_id, channel, allow)
     if await db.scalar(
         select(Payment.id).where(
             (Payment.checkout_id == co.id) | Payment.order_id.in_([o.id for o in orders])

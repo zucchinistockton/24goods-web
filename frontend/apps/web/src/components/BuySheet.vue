@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, ref, watch } from 'vue'
+import { computed, onBeforeUnmount, ref, watch } from 'vue'
 import { useRouter } from 'vue-router'
 import { useI18n } from 'vue-i18n'
 import { ProductThumb } from '@24goods/shared/ui'
@@ -44,6 +44,14 @@ const { t, locale } = useI18n()
 const router = useRouter()
 const auth = useAuthStore()
 const site = useSiteStore()
+/** ADR-063: while the sheet is open, fees are estimated with a channel this product allows. */
+watch(
+  () => (props.show ? props.product?.pay_channels ?? null : null),
+  (ids) => site.restrict(ids),
+  { immediate: true },
+)
+onBeforeUnmount(() => site.restrict(null))
+const payOnly = computed(() => (site.restricted ? (site.offered ?? []).map((c) => c.label).join(' / ') : ''))
 const pow = usePow()
 const ts = useTurnstile('instant_account')
 const promo = ref<AppliedPromo | null>(null)
@@ -363,6 +371,7 @@ async function credsDone() {
           :label="site.channel?.label"
           :rate="site.channel?.fee_rate"
         />
+        <p v-if="payOnly" class="muted small" role="note">{{ t('pay.onlyThese', { methods: payOnly }) }}</p>
       </div>
 
       <template v-if="auth.loggedIn">
