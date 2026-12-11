@@ -340,6 +340,11 @@ export interface Conversation {
   unread: number
   /** the buyer wrote last and staff have not answered yet (owner 2026-11-22) */
   awaiting_reply?: boolean
+  /**
+   * kept at the top of THIS viewer's list (owner 2026-12-11). `null` means the server did not know
+   * who was looking (a shared realtime broadcast): keep the flag you already have.
+   */
+  pinned?: boolean | null
   /** read receipts: the last message id the OTHER side has read */
   peer_read_id?: number
   updated_at: string

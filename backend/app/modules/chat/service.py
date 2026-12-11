@@ -4,9 +4,10 @@ import uuid
 from datetime import datetime, timedelta, timezone
 from typing import Any
 
-from sqlalchemy import and_, func, or_, select, text, update
+from sqlalchemy import Select, and_, delete, func, or_, select, text, update
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.orm import aliased
 
 from app.core.errors import Conflict, InvalidState, NotFound, Validation
 from app.core.i18n import pick
@@ -14,7 +15,16 @@ from app.core.money import fmt
 from app.core.resources import Resources
 from app.core.scoped import get_scoped, session_tenant
 from app.core.security import STAFF_ROLES
-from app.models import Attachment, Conversation, Message, Order, Product, Quote, User
+from app.models import (
+    Attachment,
+    Conversation,
+    ConversationPin,
+    Message,
+    Order,
+    Product,
+    Quote,
+    User,
+)
 from app.modules.catalog.service import get_active_product
 from app.modules.chat.messages import ensure_open_conversation, insert_message
 from app.modules.common.views import (
@@ -36,6 +46,8 @@ from app.modules.uploads.service import text_preview
 from app.modules.uploads.storage import FileStore
 
 MAX_PAGE = 100
+# a pinned list stops being a short list well before this; the cap just bounds the table
+MAX_PINS = 20
 PIN_EVENTS = ("message_pinned", "message_unpinned")
 REPLY_PREVIEW = 120
 TYPE_PREVIEW = {"image": "[image]", "voice": "[voice]", "file": "[file]"}
@@ -155,11 +167,82 @@ async def message_views(db: AsyncSession, msgs: list[Message]) -> list[dict[str,
     return out
 
 
+def pinned_first(stmt: Select[Any], viewer_id: uuid.UUID) -> Select[Any]:
+    """Order a conversation list "my pins first, then most recent activity" (owner 2026-12-11).
+
+    Automatic order notifications bump ``updated_at``, which pushed live customer-service and
+    after-sales threads out of sight. The join is on the VIEWER's own pins, so the order is
+    personal; ``Conversation.id`` keeps paging stable when two rows share a timestamp.
+    """
+    p = aliased(ConversationPin)
+    return stmt.outerjoin(
+        p,
+        and_(
+            p.conversation_id == Conversation.id,
+            p.user_id == viewer_id,
+            p.tenant_id == Conversation.tenant_id,
+        ),
+    ).order_by(p.conversation_id.is_(None), Conversation.updated_at.desc(), Conversation.id)
+
+
+async def pinned_ids(
+    db: AsyncSession, conv_ids: list[uuid.UUID], viewer_id: uuid.UUID
+) -> set[uuid.UUID]:
+    if not conv_ids:
+        return set()
+    rows = await db.scalars(
+        select(ConversationPin.conversation_id).where(
+            ConversationPin.conversation_id.in_(conv_ids),
+            ConversationPin.user_id == viewer_id,
+        )
+    )
+    return set(rows)
+
+
+async def set_pin(db: AsyncSession, conv: Conversation, viewer_id: uuid.UUID, on: bool) -> bool:
+    """Pin/unpin for one viewer. Idempotent: pinning twice is not an error, nor is unpinning
+    something that was never pinned. The caller must already have proved the viewer may read
+    ``conv``. Returns the resulting state."""
+    if not on:
+        await db.execute(
+            delete(ConversationPin).where(
+                ConversationPin.conversation_id == conv.id,
+                ConversationPin.user_id == viewer_id,
+            )
+        )
+        await db.commit()
+        return False
+    if not await pinned_ids(db, [conv.id], viewer_id):
+        held = await db.scalar(
+            select(func.count())
+            .select_from(ConversationPin)
+            .where(ConversationPin.user_id == viewer_id)
+        )
+        if int(held or 0) >= MAX_PINS:
+            raise Validation(f"At most {MAX_PINS} pinned conversations", code="pin_limit")
+    await db.execute(
+        insert(ConversationPin)
+        .values(tenant_id=conv.tenant_id, conversation_id=conv.id, user_id=viewer_id)
+        .on_conflict_do_nothing(index_elements=["conversation_id", "user_id"])
+    )
+    await db.commit()
+    return True
+
+
 async def conversation_views(
-    db: AsyncSession, convs: list[Conversation], *, viewer: str, lang: str
+    db: AsyncSession,
+    convs: list[Conversation],
+    *,
+    viewer: str,
+    lang: str,
+    viewer_id: uuid.UUID | None = None,
 ) -> list[dict[str, Any]]:
+    """``viewer_id`` is who is looking, for their own pins. Without it ``pinned`` is None, which
+    means "unknown" — the realtime broadcast goes to every staff member at once, so the client
+    keeps the flag it already has rather than trusting a shared payload."""
     if not convs:
         return []
+    pins = await pinned_ids(db, [c.id for c in convs], viewer_id) if viewer_id else set()
     users = await users_by_id(
         db,
         {c.buyer_id for c in convs} | {c.assigned_agent_id for c in convs if c.assigned_agent_id},
@@ -237,6 +320,7 @@ async def conversation_views(
                 "last_message": last_views.get(c.last_message_id) if c.last_message_id else None,
                 "unread": unread.get(c.id, 0),
                 "awaiting_reply": awaiting.get(c.id, False),
+                "pinned": (c.id in pins) if viewer_id else None,
                 # read receipts: how far the OTHER side has read (message id)
                 "peer_read_id": c.staff_last_read_id if viewer == "buyer" else c.buyer_last_read_id,
                 "updated_at": iso(c.updated_at),

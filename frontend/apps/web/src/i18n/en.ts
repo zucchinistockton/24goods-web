@@ -152,6 +152,9 @@ export default {
     contact: 'Contact support',
     closed: 'Closed',
     support: 'Customer service',
+    pinned: 'Pinned',
+    pin: 'Pin',
+    unpin: 'Unpin',
   },
   orders: {
     title: 'My orders',

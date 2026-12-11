@@ -2,11 +2,13 @@
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { useI18n } from 'vue-i18n'
-import { ArrowLeft, InfoFilled } from '@element-plus/icons-vue'
+import { ArrowLeft, InfoFilled, Top } from '@element-plus/icons-vue'
 import {
   formatRelative,
+  mergeConversation,
   messageFilename,
   messagePreview,
+  sortConversations,
   userAvatar,
   type Conversation,
   type ConversationFilter,
@@ -148,7 +150,7 @@ function matches(c: Conversation): boolean {
   if (filter.value === 'unassigned') return !c.assigned_agent
   return true
 }
-const sortList = (l: Conversation[]) => [...l].sort((a, b) => b.updated_at.localeCompare(a.updated_at))
+const sortList = sortConversations
 
 async function loadList(p = 1) {
   listLoading.value = true
@@ -168,8 +170,22 @@ watch([filter, cstatus], () => void loadList(1))
 
 function upsert(c: Conversation) {
   const rest = list.value.filter((x) => x.id !== c.id)
-  list.value = matches(c) ? sortList([c, ...rest]) : rest
-  if (active.value?.id === c.id) active.value = c
+  // a realtime conversation event is broadcast to every agent, so it cannot know MY pin
+  const prev = list.value.find((x) => x.id === c.id) ?? (active.value?.id === c.id ? active.value : null)
+  const merged = mergeConversation(prev ?? undefined, c)
+  list.value = matches(merged) ? sortList([merged, ...rest]) : rest
+  if (active.value?.id === c.id) active.value = merged
+}
+/** Keep a thread at the top of my own inbox: order cards bump every thread they touch. */
+async function togglePin(c: Conversation) {
+  const on = !c.pinned
+  upsert({ ...c, pinned: on }) // optimistic
+  try {
+    upsert(await api.conversations.pin(c.id, on))
+  } catch (e) {
+    upsert({ ...c, pinned: !on })
+    toastError(e)
+  }
 }
 let refreshTimer: ReturnType<typeof setTimeout> | null = null
 function refreshSoon() {
@@ -361,14 +377,8 @@ function openProduct(id: string) {
       </div>
       <div v-loading="listLoading && !list.length" class="list-body">
         <el-empty v-if="!shown.length && !listLoading" :description="t('inbox.empty')" :image-size="80" />
-        <button
-          v-for="c in shown"
-          :key="c.id"
-          type="button"
-          class="conv"
-          :class="{ on: c.id === activeId }"
-          @click="select(c)"
-        >
+        <div v-for="c in shown" :key="c.id" class="conv-row">
+          <button type="button" class="conv" :class="{ on: c.id === activeId, pinned: c.pinned }" @click="select(c)">
           <el-badge :value="c.unread" :hidden="!c.unread || c.id === activeId" :max="99">
             <el-avatar :size="38" :src="userAvatar(c.buyer)" />
           </el-badge>
@@ -379,6 +389,7 @@ function openProduct(id: string) {
             </span>
             <span class="conv-preview muted">{{ messagePreview(c.last_message, t) || '—' }}</span>
             <span class="conv-meta">
+              <el-tag v-if="c.pinned" size="small" type="success" effect="light">{{ t('inbox.pinned') }}</el-tag>
               <el-tag v-if="c.awaiting_reply" size="small" type="warning" effect="light">{{ t('inbox.awaiting') }}</el-tag>
               <el-tag v-if="c.assigned_agent" size="small" :type="c.assigned_agent.id === me ? 'primary' : 'info'" effect="plain">
                 {{ c.assigned_agent.id === me ? t('inbox.you') : c.assigned_agent.display_name }}
@@ -387,7 +398,19 @@ function openProduct(id: string) {
               <span v-if="c.product" class="conv-product muted">{{ c.product.title }}</span>
             </span>
           </span>
-        </button>
+          </button>
+          <button
+            type="button"
+            class="pin-btn"
+            :class="{ on: c.pinned }"
+            :title="c.pinned ? t('inbox.unpin') : t('inbox.pin')"
+            :aria-label="c.pinned ? t('inbox.unpin') : t('inbox.pin')"
+            :aria-pressed="!!c.pinned"
+            @click="togglePin(c)"
+          >
+            <el-icon :size="14"><Top /></el-icon>
+          </button>
+        </div>
         <div v-if="list.length < total" class="more">
           <el-button text :loading="listLoading" @click="loadList(page + 1)">{{ t('inbox.loadMore') }}</el-button>
         </div>
@@ -550,11 +573,46 @@ function openProduct(id: string) {
   flex: 1;
   overflow-y: auto;
 }
+.conv-row {
+  position: relative;
+}
+/* the pin lives outside the row button (no nested buttons) and only shows on hover or when set */
+.pin-btn {
+  position: absolute;
+  top: 8px;
+  right: 6px;
+  display: grid;
+  place-items: center;
+  width: 24px;
+  height: 24px;
+  padding: 0;
+  border: 0;
+  border-radius: 6px;
+  background: none;
+  color: var(--a-muted, #909399);
+  cursor: pointer;
+  opacity: 0;
+}
+.conv-row:hover .pin-btn,
+.pin-btn:focus-visible,
+.pin-btn.on {
+  opacity: 1;
+}
+.pin-btn.on {
+  color: var(--el-color-success);
+}
+.pin-btn:hover {
+  background: var(--a-hover);
+}
+.conv.pinned {
+  box-shadow: inset 2px 0 0 var(--el-color-success);
+}
 .conv {
   display: flex;
   gap: 10px;
   width: 100%;
-  padding: 10px 12px;
+  /* right padding reserves the pin's column so hovering never shifts the text */
+  padding: 10px 34px 10px 12px;
   border: 0;
   border-bottom: 1px solid var(--a-line);
   background: none;

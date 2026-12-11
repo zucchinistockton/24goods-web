@@ -2,7 +2,14 @@
 
 from app.models.base import Base
 from app.models.catalog import Category, Product, ProductVariant
-from app.models.chat import Attachment, Conversation, CsReplyTemplate, Message, Quote
+from app.models.chat import (
+    Attachment,
+    Conversation,
+    ConversationPin,
+    CsReplyTemplate,
+    Message,
+    Quote,
+)
 from app.models.content import AfterSales, AnnouncementRead, Article
 from app.models.growth import (
     ApiToken,
@@ -51,6 +58,7 @@ __all__ = [
     "Category",
     "Checkout",
     "Conversation",
+    "ConversationPin",
     "CsReplyTemplate",
     "CustomDomain",
     "Delivery",

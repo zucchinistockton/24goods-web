@@ -230,6 +230,11 @@ export function createBuyerApi(c: ApiClient) {
       read: (id: string, message_id: number) =>
         c.post<void>(`/conversations/${seg(id)}/read`, { message_id }),
       pins: (id: string) => c.get<Message[]>(`/conversations/${seg(id)}/pins`),
+      /** keep this thread at the top of my own list (owner 2026-12-11); idempotent */
+      pin: (id: string, on: boolean) =>
+        on
+          ? c.put<Conversation>(`/conversations/${seg(id)}/pin`)
+          : c.delete<Conversation>(`/conversations/${seg(id)}/pin`),
       typing: (id: string) => c.post<void>(`/conversations/${seg(id)}/typing`),
     },
     upload: (file: Blob, o: UploadOptions) => c.upload<Attachment>('/uploads', uploadForm(file, o)),
@@ -447,6 +452,11 @@ export function createAdminApi(c: ApiClient) {
       read: (id: string, message_id: number) =>
         c.post<void>(`/admin/conversations/${seg(id)}/read`, { message_id }),
       pins: (id: string) => c.get<Message[]>(`/admin/conversations/${seg(id)}/pins`),
+      /** this agent's own inbox pin (owner 2026-12-11): invisible to other agents and to the buyer */
+      pin: (id: string, on: boolean) =>
+        on
+          ? c.put<Conversation>(`/admin/conversations/${seg(id)}/pin`)
+          : c.delete<Conversation>(`/admin/conversations/${seg(id)}/pin`),
       typing: (id: string) => c.post<void>(`/admin/conversations/${seg(id)}/typing`),
       assign: (id: string, agent_id: string | null) =>
         c.post<Conversation>(`/admin/conversations/${seg(id)}/assign`, { agent_id }),

@@ -152,6 +152,9 @@ const zhCN: WebMessages = {
     contact: '联系客服',
     closed: '已关闭',
     support: '在线客服',
+    pinned: '已置顶',
+    pin: '置顶',
+    unpin: '取消置顶',
   },
   orders: {
     title: '我的订单',

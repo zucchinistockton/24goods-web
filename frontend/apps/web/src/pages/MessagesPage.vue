@@ -44,6 +44,14 @@ function avatarFallback(ev: Event, c: Conversation) {
 function open(c: Conversation) {
   void router.push({ path: '/chat', query: { cid: c.id } })
 }
+/** Swipe left → pin/unpin. Order notifications bump a thread, so the one that matters sinks. */
+async function togglePin(c: Conversation) {
+  try {
+    await convs.setPinned(c.id, !c.pinned)
+  } catch (e) {
+    toastError(e)
+  }
+}
 async function contact() {
   if (starting.value) return
   starting.value = true
@@ -75,23 +83,29 @@ async function contact() {
       <template v-else-if="convs.list.length">
         <ul class="list" role="list">
           <li v-for="c in convs.list" :key="c.id">
-            <button type="button" class="row" @click="open(c)">
-              <van-badge :content="c.unread > 99 ? '99+' : c.unread || ''" :offset="[-4, 4]">
-                <span class="avatar" aria-hidden="true"><img :src="agentAvatar(c)" alt="" loading="lazy" decoding="async" @error="avatarFallback($event, c)" /></span>
-              </van-badge>
-              <span class="row-main">
-                <span class="row-top">
-                  <span class="row-title">{{ title(c) }}</span>
-                  <span class="row-time muted">{{ formatRelative(c.updated_at, locale) }}</span>
+            <van-swipe-cell>
+              <button type="button" class="row" :class="{ pinned: c.pinned }" @click="open(c)">
+                <van-badge :content="c.unread > 99 ? '99+' : c.unread || ''" :offset="[-4, 4]">
+                  <span class="avatar" aria-hidden="true"><img :src="agentAvatar(c)" alt="" loading="lazy" decoding="async" @error="avatarFallback($event, c)" /></span>
+                </van-badge>
+                <span class="row-main">
+                  <span class="row-top">
+                    <span class="row-title">{{ title(c) }}</span>
+                    <span class="row-time muted">{{ formatRelative(c.updated_at, locale) }}</span>
+                  </span>
+                  <span v-if="c.product" class="row-product">{{ c.product.title }}</span>
+                  <span class="row-preview muted">
+                    <van-tag v-if="c.pinned" type="primary" plain>{{ t('messages.pinned') }}</van-tag>
+                    <van-tag v-if="c.status === 'closed'" plain>{{ t('messages.closed') }}</van-tag>
+                    {{ messagePreview(c.last_message, t) }}
+                  </span>
                 </span>
-                <span v-if="c.product" class="row-product">{{ c.product.title }}</span>
-                <span class="row-preview muted">
-                  <van-tag v-if="c.status === 'closed'" plain>{{ t('messages.closed') }}</van-tag>
-                  {{ messagePreview(c.last_message, t) }}
-                </span>
-              </span>
-              <img v-if="c.product?.cover" :src="c.product.cover" alt="" class="row-cover" loading="lazy" />
-            </button>
+                <img v-if="c.product?.cover" :src="c.product.cover" alt="" class="row-cover" loading="lazy" />
+              </button>
+              <template #right>
+                <van-button square type="primary" class="pin-action" :text="c.pinned ? t('messages.unpin') : t('messages.pin')" @click="togglePin(c)" />
+              </template>
+            </van-swipe-cell>
           </li>
         </ul>
       </template>
@@ -126,6 +140,15 @@ async function contact() {
   color: inherit;
   text-align: start;
   cursor: pointer;
+}
+/* swipe action: full-height so the touch target stays ≥44 px */
+.pin-action {
+  height: 100%;
+  min-width: 76px;
+}
+/* a pinned row carries a left accent as well as the tag, so it reads at a glance */
+.row.pinned {
+  box-shadow: inset 3px 0 0 var(--c-accent);
 }
 .avatar img {
   width: 100%;

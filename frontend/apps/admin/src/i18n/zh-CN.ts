@@ -526,6 +526,9 @@ const zhCN: AdminMessages = {
   inbox: {
     awaiting: '待回复',
     awaitingOnly: '只看待回复',
+    pinned: '已置顶',
+    pin: '置顶到我的收件箱',
+    unpin: '取消置顶',
     read: '买家已读',
     unreadByBuyer: '买家未读',
     variant: '规格',

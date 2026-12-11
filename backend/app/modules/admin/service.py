@@ -34,7 +34,7 @@ from app.models import (
 )
 from app.modules.catalog.service import claimable, escape_like
 from app.modules.chat.messages import post_system
-from app.modules.chat.service import conversation_views
+from app.modules.chat.service import conversation_views, pinned_first
 from app.modules.common.views import iso, product_summary
 
 LOW_STOCK = 5
@@ -102,13 +102,12 @@ async def list_conversations(
         stmt = stmt.where(Conversation.status == status)
     total = await db.scalar(select(func.count()).select_from(stmt.subquery())) or 0
     rows = list(
-        await db.scalars(
-            stmt.order_by(Conversation.updated_at.desc(), Conversation.id)
-            .offset(page.offset)
-            .limit(page.page_size)
-        )
+        await db.scalars(pinned_first(stmt, staff.id).offset(page.offset).limit(page.page_size))
     )
-    return page.wrap(await conversation_views(db, rows, viewer="staff", lang=lang), int(total))
+    return page.wrap(
+        await conversation_views(db, rows, viewer="staff", lang=lang, viewer_id=staff.id),
+        int(total),
+    )
 
 
 async def assign(

@@ -1,4 +1,23 @@
-import type { Message, QuoteCardPayload } from '../types'
+import type { Conversation, Message, QuoteCardPayload } from '../types'
+
+/**
+ * Pinned conversations first, then most recent activity — the same ORDER BY the server pages by,
+ * so a list the client re-sorts after a realtime event keeps the order the next page would have.
+ */
+export function sortConversations(list: readonly Conversation[]): Conversation[] {
+  return [...list].sort(
+    (a, b) => Number(!!b.pinned) - Number(!!a.pinned) || b.updated_at.localeCompare(a.updated_at),
+  )
+}
+
+/**
+ * Apply a conversation update on top of what we already hold. A pin is per viewer, but the
+ * realtime broadcast goes to every staff member at once, so those payloads carry `pinned: null`
+ * ("unknown") — keep our own flag instead of dropping the pin on the next message.
+ */
+export function mergeConversation(prev: Conversation | undefined, next: Conversation): Conversation {
+  return next.pinned == null && prev ? { ...next, pinned: prev.pinned ?? false } : next
+}
 
 /**
  * Upsert `incoming` into an ascending-by-id list. Same id → replaced (lets the server re-emit a
