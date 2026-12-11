@@ -1271,3 +1271,40 @@ for a plan with **no** standby offer go to staff instead of being rescued. That 
 zzshu standby" an operational requirement, not a nice-to-have. Revisit if ZovoCard ever offers a server-side
 completion (no browser), or if the automatic solve rate drops far enough that the wait hurts conversion more than
 the exception would cost.
+
+### ADR-070: the buyer's download link is a slug, and a stored binary is allow-listed instead of re-encoded (owner 2026-12-11)
+
+**Context.** The owner sells a Gemini / Google One top-up whose buyers need a Chrome extension (the Google
+cookie plugin) plus PDF guides, and asked for an admin upload "so users can download files directly", with the
+backend owning replacements: *"the plugin may be updated … we wouldn't have to modify the product URL every
+time."* Two things had to be decided. First, what a product description points at. Second, what it means to
+store a ZIP, given **invariant 6** ("uploads are hostile… re-encode images"): a ZIP or a CRX cannot be
+re-encoded the way a JPEG can, so the usual answer does not apply.
+
+**Decision.** A file is a *slug* with many versions, one of them current (`download_files` +
+`download_versions`, migration `0049`). The buyer-facing URL is the relative
+`/api/v1/downloads/<slug>/file`: relative because it then survives the Markdown sanitizer and resolves on
+every shop domain, including reseller white-label hosts. A new version swaps the bytes behind the same URL and
+a rollback is promoting the older row, so no product, article or chat message is ever edited for an update.
+
+For the bytes, re-encoding is replaced by four narrower limits: **only an admin may upload** (not every agent —
+the feature's worst outcome is a bad binary behind a link the shop published); the type comes from the magic
+bytes against a four-entry allow-list (ZIP, CRX, PDF, UTF-8 text with no NUL), never from the filename, and the
+sniffed extension is forced onto the stored name, so a PDF uploaded as `guide.zip` is stored and served as
+`guide.pdf`; the bytes are served only as `Content-Disposition: attachment` with `nosniff` and
+`Content-Security-Policy: sandbox`, from a random storage key, and never through `/files/{id}`; and every
+version records a SHA-256 the admin can compare with what the vendor published. Reads are rate-limited and a
+`buyer` file needs a session, but visibility is deliberately coarse: a plugin is not a secret, and what the
+owner gates socially ("message customer service first") is the link, not the bytes.
+
+Deleting a version or a file **tombstones** the attachment (`deleted_at`) and drops the file from the store
+rather than deleting the row: `app_api` holds no DELETE grant on `attachments` (invariant 10), `/files/{id}`
+already refuses a tombstoned row, and `purge_deleted_media` retries any file the store could not remove.
+
+**Consequences.** A product description is written once and survives every plugin update, which is exactly what
+the owner asked for; the operational cost is that `status: disabled` (reversible) and `DELETE` (breaks a
+published link) are different actions an admin must choose between. The residual risk is honest: we serve a
+binary we cannot inspect semantically, so trust rests on *who* uploaded it plus the checksum — if the shop ever
+lets agents or resellers manage downloads, or accepts a buyer-supplied file here, this ADR is the thing that has
+to be reopened. A CRX is accepted as its own type rather than being silently renamed to `.zip`, because Chrome
+refuses a mislabelled one.

@@ -796,3 +796,45 @@ posts one extra system message into the buyer's conversation: `payload {event:
 "contact_channels", order_id}` with the channel list as **text in the buyer's language** — once
 per order. The client must NOT define a `chat.system.contact_channels` key: that text is the
 message.
+
+## File library / downloads (owner 2026-12-11)
+
+The owner's reason, verbatim: *"the plugin may be updated, so it would be best if the backend
+could manage updates to the ZIP file and version numbers … This way, we wouldn't have to modify
+the product URL every time."* So a file has a permanent **slug** and many versions, one of which
+is current; a product description links to the slug, and uploading a new version changes the
+bytes behind that link with no edit to any product.
+
+Buyer side (session optional):
+
+- `GET /api/v1/downloads/{slug}` → `{slug, title, note, version, filename, bytes, mime, sha256,
+  url, updated_at}` — the current version's metadata, localized by `Accept-Language`.
+- `GET /api/v1/downloads/{slug}/file` → the bytes. `Content-Disposition: attachment`,
+  `X-Content-Type-Options: nosniff`, `Content-Security-Policy: sandbox`, `Cache-Control: private,
+  max-age=0, must-revalidate`, and `X-Download-Version: <version>`. 30 req / 10 min per user (per
+  IP when anonymous).
+- `visibility` is `public` (anyone with the link) or `buyer` (`401` for an anonymous visitor).
+  `status: disabled`, an unknown slug and a file with no version are all **404**, so the library
+  is not enumerable. The bytes are never reachable through `GET /files/{id}`.
+- The stable URL is relative (`/api/v1/downloads/<slug>/file`), which is what makes it safe to
+  paste into a Markdown description: it survives the sanitizer and works on every shop domain,
+  including reseller white-label hosts.
+
+Admin side (role `admin` only, every mutation audited as `download.*`):
+
+- `GET /api/v1/admin/downloads` → `{items[]}`; an item is `{id, slug, title_i18n, note_i18n,
+  visibility, status, url, versions[], created_at, updated_at}` and a version is `{id, version,
+  notes, sha256, bytes, mime, filename, current, created_at}` (newest first).
+- `POST /api/v1/admin/downloads` `{slug, title_i18n, note_i18n, visibility, status}` → item.
+  `slug` is 2–48 of `a-z0-9-` (lower-cased on write, unique per tenant → `409 slug_taken`) and
+  **write-once**: `PATCH /api/v1/admin/downloads/{id}` takes everything *but* the slug.
+- `POST /api/v1/admin/downloads/{id}/versions` — multipart `file`, `version`, `notes`,
+  `make_current` (default true) → item. `version` matches `^[A-Za-z0-9][A-Za-z0-9._+-]{0,31}$`,
+  unique per file (`409 version_taken`); at most 30 versions per file, 100 files per shop;
+  30 uploads / hour per admin. The type comes from the magic bytes, never the name: ZIP, CRX, PDF
+  or UTF-8 text, ≤ 20 MB, and the stored filename gets the sniffed extension (a PDF named
+  `guide.zip` is stored as `guide.pdf`).
+- `POST …/versions/{vid}/current` → item (roll forward or back; same URL throughout).
+- `DELETE …/versions/{vid}` → item; `422 current` for the version the link is serving.
+- `DELETE /api/v1/admin/downloads/{id}` → `204`: every version and the bytes go, and the
+  published link breaks. `status: disabled` is the reversible option.

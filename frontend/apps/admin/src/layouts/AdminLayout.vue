@@ -11,6 +11,7 @@ import {
   Document,
   Expand,
   Fold,
+  Folder,
   Goods,
   List,
   Menu,
@@ -108,7 +109,13 @@ const groups = computed(() => {
   ]
   if (auth.isAdmin) {
     g.push(
-      { key: 'v5.nav.g.content', items: [{ path: '/articles', key: 'nav.articles', icon: Reading }] },
+      {
+        key: 'v5.nav.g.content',
+        items: [
+          { path: '/articles', key: 'nav.articles', icon: Reading },
+          { path: '/downloads', key: 'downloads.title', icon: Folder },
+        ],
+      },
       {
         key: 'v5.nav.g.resellers',
         items: [

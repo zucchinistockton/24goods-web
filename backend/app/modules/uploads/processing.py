@@ -214,3 +214,62 @@ def process_voice(data: bytes, duration_ms: int | None) -> Processed:
     if mime is None:
         raise UploadRejected("Unsupported audio type")
     return Processed(data, mime)
+
+
+# ---------------------------------------------------------------- admin file library (2026-12-11)
+# Staff-uploaded downloads: a plugin ZIP, a PDF guide, a text file. The bytes cannot be re-encoded
+# the way an image is, so the rules are: an allow-list sniffed from the magic bytes, a size cap, a
+# random storage key, and `Content-Disposition: attachment` + `nosniff` when serving. Nothing here
+# is buyer-supplied (admin only) — that is the reason a binary is allowed at all.
+MAX_DOWNLOAD_BYTES = 20 * 1024 * 1024
+DOWNLOAD_TYPES = {
+    "application/zip": "zip",
+    "application/pdf": "pdf",
+    "text/plain": "txt",
+    # a .crx is a ZIP with a header: sniffed as crx, not silently renamed
+    "application/x-chrome-extension": "crx",
+}
+
+
+def sniff_download(head: bytes) -> str | None:
+    """MIME type of an admin download, from its magic bytes (never from the filename)."""
+    if head[:4] == b"PK\x03\x04":
+        return "application/zip"
+    if head[:4] == b"Cr24":
+        return "application/x-chrome-extension"
+    if head[:5] == b"%PDF-":
+        return "application/pdf"
+    return None
+
+
+def sanitize_download_name(raw: str | None, ext: str) -> str:
+    """Display name for a download: basename only, odd characters replaced, the extension forced
+    to the sniffed type (a ``.zip`` that is really a PDF would be a trap for the buyer)."""
+    name = (raw or "").replace("\\", "/").rsplit("/", 1)[-1]
+    name = _NAME_BAD.sub("_", unicodedata.normalize("NFKC", name)).strip(" .")
+    head, dot, last = name.rpartition(".")
+    # drop any allow-listed extension the uploader typed, so a PDF named "guide.zip" is stored
+    # as "guide.pdf" and not as the still-misleading "guide.zip.pdf"
+    if dot and last.lower() in set(DOWNLOAD_TYPES.values()):
+        name = head
+    stem = name.strip(" .")[:60] or "download"
+    return f"{stem}.{ext}"
+
+
+def process_download(data: bytes, filename: str | None) -> tuple[Processed, str]:
+    """Returns the stored bytes and the display name. Text is held to the same rules as a chat
+    text file (UTF-8, no NUL) so a "download" cannot smuggle a binary through as text."""
+    if not data:
+        raise UploadRejected("Empty file")
+    if len(data) > MAX_DOWNLOAD_BYTES:
+        raise UploadRejected("File larger than 20 MB")
+    mime = sniff_download(data[:8])
+    if mime is None:
+        if b"\x00" in data:
+            raise UploadRejected("Only ZIP, CRX, PDF and UTF-8 text files are accepted")
+        try:
+            data.decode("utf-8")
+        except UnicodeDecodeError:
+            raise UploadRejected("Only ZIP, CRX, PDF and UTF-8 text files are accepted") from None
+        mime = "text/plain"
+    return Processed(data, mime), sanitize_download_name(filename, DOWNLOAD_TYPES[mime])
