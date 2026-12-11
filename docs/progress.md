@@ -6,6 +6,12 @@ Update this file in every PR. Phases are defined in [review-v2.md §8](review-v2
 
 **Hand-off 2026-11-18 (after PR #49; the owner's order #29 → #30 → #31 is done on the demo). START HERE.**
 
+- **2026-12-11 picomatch audit exception re-reviewed and extended to 2027-01-16 (`sec/picomatch-review`, owner
+  approved).** GHSA-fc5q-39xc-vjpf still has no patched release (`<= 4.0.7`, nothing after 4.0.7) and the latest
+  vue-router (5.7.0) still depends on `picomatch ^4.0.7`, so neither an upgrade nor removing it is possible. Re-verified
+  per the review procedure: one version, reached only through `vue-router@5.4.0`; the production web image of
+  `8583b06` has no Node.js and no `picomatch` / `tinyglobby` / `unplugin` in its 184 shipped JS files. New
+  `MANDATORY REVIEW: 2027-01-16` in `frontend/pnpm-workspace.yaml`; results in `docs/security-exceptions.md`.
 - **2026-12-10 Deploy history with digests, BEpusdt log trim, disk alert (`fix/ops-deploy-history`, issue #129).**
   `scripts/prod.sh deploy` wrote only the image ids that ran BEFORE a deploy (the last hand-written entries stop at
   #125). It now appends a `pre-deploy` and a `deployed` block (time, api revision, optional `DEPLOY_NOTE`, every
@@ -580,7 +586,8 @@ Update this file in every PR. Phases are defined in [review-v2.md §8](review-v2
      switched off per product), 6. #34 OKX Agentic Wallet top-ups (later).
 - **Audit exception (owner-approved 2026-11-17, temporary):** `pnpm audit` ignores GHSA-fc5q-39xc-vjpf (picomatch
   ReDoS, no patched release) only; not reachable at runtime or from untrusted input. **Mandatory review
-  2026-12-17** (`pnpm lint` fails after that date). Assessment: `docs/security-exceptions.md`.
+  2026-12-17** (`pnpm lint` fails after that date; extended on 2026-12-11 to 2027-01-16, see that entry).
+  Assessment: `docs/security-exceptions.md`.
 - **Owner decisions of 2026-11-17** (details on the issues): five ChatGPT regions (PH, EG, CL, JP, US); price
   recommendations only (#28); virtual cards never shown or sold to buyers (#32, done); ZovoCard may pick/issue cards
   automatically (#29); half-price check method admin-selectable, `chatgpt_direct` = plain read-only check, no
