@@ -126,7 +126,10 @@ echo "$(date -u +%FT%TZ) $1 api=${rev:-unknown} $2"
 for c in $(docker ps --filter label=com.docker.compose.project=goods24 --format '{{.Names}}' | sort); do
   img=$(docker inspect --format '{{.Image}}' "$c")
   ref=$(docker inspect --format '{{.Config.Image}}' "$c")
-  dig=$(docker image inspect --format '{{if .RepoDigests}}{{index .RepoDigests 0}}{{else}}{{.Id}}{{end}}' "$img")
+  repo=${ref%@*}; repo=${repo%:*} # the reference without tag / digest
+  # prefer the digest of the referenced repository (a local rollback tag adds its own entry)
+  dig=$(docker image inspect --format '{{range .RepoDigests}}{{println .}}{{end}}' "$img" | awk -v r="$repo@" 'index($0, r) == 1 { print; exit }')
+  [ -n "$dig" ] || dig=$(docker image inspect --format '{{if .RepoDigests}}{{index .RepoDigests 0}}{{else}}{{.Id}}{{end}}' "$img")
   echo "  $c $ref $dig"
 done
 EOF

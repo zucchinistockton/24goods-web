@@ -260,9 +260,9 @@ jobs:
 
   publish:
     name: Push images to GHCR
-    # Also on a manual run for main: on this repository push / pull_request events do not start
-    # workflows (account-level, see docs/production.md), so `gh workflow run CI --ref main` is
-    # the way to publish. Still gated on every job below, and only ever for main.
+    # On a push to main and on a manual run for main (`gh workflow run CI --ref main`; push events
+    # did not start workflows on this account for a while, see docs/production.md). Still gated on
+    # every job below, and only ever for main.
     if: >-
       github.ref == 'refs/heads/main' &&
       (github.event_name == 'push' || github.event_name == 'workflow_dispatch')

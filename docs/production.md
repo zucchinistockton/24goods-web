@@ -10,11 +10,14 @@ visitor --TLS--> Cloudflare (orange cloud, SSL Full strict)
 
 - c4: Ubuntu 22.04, Docker 29 + compose v2, deploy dir `/opt/kesiv/deploy` (only `deploy/` files, no source).
 - Images: `ghcr.io/zucchinistockton/goods24-api:main` and `goods24-web:main` (private, pulled with a transient login).
-- **Publishing (since 2026-11-15):** on the new repository `push` and `pull_request` events do not start
-  workflows (no check suite is created for any push; only `workflow_dispatch` runs — an account-level
-  restriction on the new GitHub account, not a repository setting). After merging to `main`, run
-  `gh workflow run CI --ref main`; the `publish` job pushes `:main` and `:<sha>` when all jobs are green.
-  For PRs run `gh workflow run CI --ref <branch>` (a manual run scans the whole history with gitleaks).
+- **Publishing:** from 2026-11-15 to about 2026-12-10 `push` and `pull_request` events did not start workflows
+  on this account (only `workflow_dispatch` ran). Since 2026-12-10 they do again: a PR gets its own CI run (do not
+  also dispatch one; that only duplicates it), and a merge to `main` runs CI whose `publish` job pushes `:main` and
+  `:<sha>` when all jobs are green. `gh workflow run CI --ref main` still works as a manual publish. Before a deploy,
+  check that the `:main` image's `org.opencontainers.image.revision` label is the merge commit.
+- **GHCR pull token:** `prod.sh` logs in with the classic PAT in the dev box's `/root/.secrets/ghcr_token`
+  (scope `read:packages` only). The one from 2026-11-06 was refused on 2026-12-10 (expired); a new one is needed
+  for `prod.sh deploy` to pull. See "Deploying a CI run's images without a registry pull" under Update.
 - Same compose as dev/demo plus `docker-compose.prod.yml` (port 8088, certs, `Caddyfile.prod`, memory limits for 4 GB: api 384m, postgres 512m). mockpay is behind `--profile demo` and never starts.
 - Only `web` publishes a port. Source IPs at c4 are Cloudflare IPs; the real visitor comes from `CF-Connecting-IP` (trusted only from Cloudflare ranges, list dated in `Caddyfile.prod`).
 - Admin paths (`/admin`, `/admin/*`, `/api/v1/admin/*`) return 403 unless the visitor IP is in `ADMIN_ALLOW_IPS` (default `141.98.198.150 38.175.222.75`, space-separated IPs/CIDRs, in `deploy/.env`).
@@ -66,6 +69,20 @@ $DC restart redis && $DC ps redis   # healthy again within a few seconds
 ```
 
 Rollback: `cat` the `.bak-*` file back over `secrets/users.acl` and restart `redis` again.
+
+### Deploying a CI run's images without a registry pull (fallback, used for Batch 1 on 2026-12-11)
+
+Only when GHCR cannot be pulled (expired token) and the owner agrees. The CI run that published `:main` keeps the
+same images as artifacts (`image-api`, `image-web`, 3 days):
+
+1. On the dev box: `gh run download <run-id> -n image-api -D api` (and `image-web`), `docker load -i api/api.tar`,
+   tag `goods24-api:ci` as `goods24-api:<sha>` (same for web) and check the revision label is `<sha>`.
+2. Pre-deploy backup and rollback tags as usual, `scripts/prod.sh record-images pre-deploy`.
+3. `docker save goods24-api:<sha> | ssh c4 docker load` (and web). Image ids differ between Docker's classic store
+   (dev) and the containerd store (c4); compare `{{json .RootFS.Layers}}` + `.Config` on both sides instead.
+4. On c4: tag both as `ghcr.io/zucchinistockton/goods24-{api,web}:main`, `$DC run --rm --pull never migrate`,
+   `$DC up -d --pull never --wait --wait-timeout 300 api delivery procurement web`.
+5. `DEPLOY_NOTE='... CI artifacts of run <id>' scripts/prod.sh record-images deployed`, then `scripts/prod.sh smoke`.
 
 ## Rollback
 
