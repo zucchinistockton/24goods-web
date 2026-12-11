@@ -19,6 +19,7 @@ import {
 import { ProductCardView } from '@24goods/shared/chat'
 import { api } from '../api'
 import type { OrderRowV4 } from '../api-v4'
+import BuyerRiskPanel from './BuyerRiskPanel.vue'
 import OrderStatusTag from './OrderStatusTag.vue'
 import { toastError, toastOk } from '../ui'
 
@@ -139,6 +140,7 @@ defineExpose({ reloadOrders: loadOrders })
           <div class="muted small mono">{{ conversation.buyer.id }}</div>
         </div>
       </div>
+      <BuyerRiskPanel :user-id="conversation.buyer.id" />
     </section>
 
     <section class="block">

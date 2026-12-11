@@ -754,3 +754,7 @@ use_procurement_actions` for such an order).
   `account` (masked); new code `preflight_upgrade_unavailable`.
 - Conversations: `awaiting_reply` (bool), `peer_read_id` (int). Realtime event `read {conversation_id, role, upto}`.
   `POST /api/v1/admin/conversations/{id}/read {message_id}` is now used by the console.
+
+## ADR-065 buyer-risk panel
+
+- `GET /api/v1/admin/users/{id}/risk` (staff): `{user: {id, display_name, is_instant, email_verified, created_at, last_login_at, status, suspended_until}, orders: {paid, pending, unpaid_closed, manual_review, refunded, paid_minor: {currency: minor}}, window_days: 30, addresses: [{ip, masked, last_seen, events, other_accounts, blocked}] (max 5, newest first), user_agent}`. `ip` is the full address for admins only (`null` otherwise); `masked` is IPv4 /24 or IPv6 /48. Staff accounts, unknown ids and other shops' users are 404.

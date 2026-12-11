@@ -1017,3 +1017,34 @@ the channel fee is added at checkout (`fee = ceil(net * permille / 1000)`, optio
 **Consequences.**
 - Staff get the exact list price for a buyer total, or are told it cannot be hit exactly.
 - A change of the server's fee rule fails the parity test until the shared helper follows.
+
+### ADR-065: Buyer-risk panel in the staff inbox (issue #133 §6, 2026-12-11)
+
+**Context.** While chatting, staff could not see whether a buyer looks risky. Useful signals include a fresh guest
+account, many unpaid orders, or an address shared with other accounts. Acting on them (block an address, suspend
+the buyer) meant leaving the chat for the Users page. Issue #133 also proposes VPN/ASN intelligence, device
+fingerprints and auto-bans.
+
+**Decision.**
+- **Data.** `GET /admin/users/{id}/risk` (staff) is built only from data already stored:
+  - the account row (guest or registered, email verified, created, suspended);
+  - the buyer's order counts: paid, awaiting payment, expired / cancelled unpaid, held, refunded, and the paid
+    total per currency;
+  - up to 5 addresses the buyer's own actions were logged from in the last 30 days (`audit_log.ip`,
+    `operation_events.ip`), each with last seen, event count, how many **other buyer** accounts acted from it
+    (staff are not counted), and whether a block covers it;
+  - the latest logged user agent.
+- **Privacy.**
+  - Full addresses are admin-only, as in the audit log. Other staff get the address masked (IPv4 /24, IPv6 /48)
+    with the same counts.
+  - Staff accounts and other shops' users are 404.
+  - No third-party IP lookup is called and nothing new is collected.
+- **Actions.** The inbox side panel shows the profile with one-click actions through the existing endpoints:
+  - Suspend / Unsuspend (any staff, as on the Users page), with 24 h / 7 d / no-end presets.
+  - Block an address (admins), with 24 h / 7 d / permanent presets.
+- **Not built.** Cloudflare country, VPN/ASN intelligence, fingerprints and automatic bans. Country needs a
+  header path we can trust end to end; the others need new collection and a privacy review.
+
+**Consequences.** Staff see risk in context and act in two clicks. Blocks stay manual and audited, as before.
+Mobile and office networks share addresses, so "shared with other buyers" is a hint, not proof, and the block
+dialog says so. Rollback: frontend plus one read-only route.
