@@ -30,6 +30,7 @@ from app.modules import emails, jobs
 from app.modules.admin.blocking import router as admin_blocking_router
 from app.modules.admin.categories import router as admin_categories_router
 from app.modules.admin.crypto_wallets import router as admin_crypto_wallets_router
+from app.modules.admin.downloads import router as admin_downloads_router
 from app.modules.admin.importer import router as admin_import_router
 from app.modules.admin.ordering import router as admin_ordering_router
 from app.modules.admin.payment_gateways import router as payment_gateways_router
@@ -59,6 +60,7 @@ from app.modules.chat.router import router as chat_router
 from app.modules.content.announcements import admin as announcements_admin_router
 from app.modules.content.announcements import router as announcements_router
 from app.modules.content.router import router as content_router
+from app.modules.downloads.router import router as downloads_router
 from app.modules.lookup.router import router as lookup_router
 from app.modules.me.router import avatar_router
 from app.modules.me.router import router as me_router
@@ -203,6 +205,7 @@ def api_router() -> APIRouter:
         checkout_router,
         payments_router,
         uploads_router,
+        downloads_router,
         realtime_router,
         admin_router,
         admin_v3_router,
@@ -227,6 +230,7 @@ def api_router() -> APIRouter:
         admin_procurement_pricing_router,
         admin_procurement_options_router,
         admin_sms_router,
+        admin_downloads_router,
         webhooks_router,
         challenges_router,
     ):

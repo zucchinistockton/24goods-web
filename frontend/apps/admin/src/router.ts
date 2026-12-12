@@ -30,6 +30,7 @@ const routes: RouteRecordRaw[] = [
       { path: 'after-sales', name: 'after-sales', component: () => import('./pages/AfterSalesPage.vue'), meta: { roles: STAFF, titleKey: 'nav.afterSales' } },
       { path: 'announcements', name: 'announcements', component: () => import('./pages/AnnouncementsPage.vue'), meta: { roles: STAFF, titleKey: 'news.title' } },
       { path: 'articles', name: 'articles', component: () => import('./pages/ArticlesPage.vue'), meta: { roles: ADMIN, titleKey: 'nav.articles' } },
+      { path: 'downloads', name: 'downloads', component: () => import('./pages/DownloadsPage.vue'), meta: { roles: ADMIN, titleKey: 'downloads.title' } },
       { path: 'site', redirect: '/settings' },
       { path: 'settings/:tab?', name: 'settings', component: () => import('./pages/SettingsPage.vue'), meta: { roles: ADMIN, titleKey: 'v5.nav.settings' } },
       { path: 'categories', name: 'categories', component: () => import('./pages/CategoriesPage.vue'), meta: { roles: ADMIN, titleKey: 'v5.nav.categories' } },

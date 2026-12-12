@@ -11,6 +11,7 @@ from app.models.chat import (
     Quote,
 )
 from app.models.content import AfterSales, AnnouncementRead, Article
+from app.models.downloads import DownloadFile, DownloadVersion
 from app.models.growth import (
     ApiToken,
     BlockedIP,
@@ -62,6 +63,8 @@ __all__ = [
     "CsReplyTemplate",
     "CustomDomain",
     "Delivery",
+    "DownloadFile",
+    "DownloadVersion",
     "HalfPriceCheck",
     "LedgerEntry",
     "LegacyPayUrl",

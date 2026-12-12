@@ -6,6 +6,53 @@ Update this file in every PR. Phases are defined in [review-v2.md §8](review-v2
 
 **Hand-off 2026-11-18 (after PR #49; the owner's order #29 → #30 → #31 is done on the demo). START HERE.**
 
+- **2026-12-11 Admin file library with versions (`feat/download-library`, owner requests 9+10).**
+  The owner wants to hand buyers the Google-cookie plugin ZIP and PDF guides from the product
+  details, and said the backend should own the updates: *"the plugin may be updated … we wouldn't
+  have to modify the product URL every time."* So the stable thing is a **slug**, not an upload:
+  `download_files` (slug, bilingual title/note, `visibility` public|buyer, `status`,
+  `current_version_id`) + `download_versions` (version label, attachment, sha256, notes),
+  migration `0049`, **ADR-070**. A buyer link is the relative `/api/v1/downloads/<slug>/file` — it survives the
+  Markdown sanitizer, so it can be pasted into a description once and works on every shop domain
+  including reseller hosts; uploading a new version swaps the bytes behind it, and a rollback is
+  promoting the older row. Uploads are admin-only and follow invariant 6: magic-byte allow-list
+  (ZIP / CRX / PDF / UTF-8 text), ≤20 MB, random storage key, the sniffed extension forced onto
+  the stored name (a PDF named `guide.zip` becomes `guide.pdf`), served only as
+  `Content-Disposition: attachment` with `nosniff` + `CSP: sandbox` and never through
+  `/files/{id}`. `status: disabled`, an unknown slug and a version-less file all answer 404, so
+  the library is not enumerable. Deleting a version or a file **tombstones** its attachment
+  (`deleted_at`) rather than deleting the row, because `app_api` has no DELETE grant on
+  `attachments`; the bytes go immediately and `purge_deleted_media` retries whatever the store
+  could not drop. Admin UI: a "Files & downloads" page (versions table, upload, make-current,
+  copy link / copy Markdown, disable, delete). Limits: 100 files per shop, 30 versions per file,
+  30 uploads/hour per admin, 30 downloads / 10 min per reader. **Next:** upload the real
+  `google-cookie-extension.zip` into it and point the Gemini listing at the slug.
+
+- **2026-12-11 Gemini AI Pro top-up listed on production as a DRAFT, awaiting the owner's publish.**
+  Prod product `45761287-ddde-473c-bfab-11f67ad39b1c` (rehearsed first on the demo as
+  `7241f8d2-79c3-4a99-a240-c79d24076a17`): price **158.00 CNY** (the owner's number; floor the
+  same), `cost_minor` 129.50 CNY, stock 3, ETA 24 h, after-sales 24 h, buyer input on, manual
+  delivery, regions US + JP, no backup supplier. **The cost is an assumption to confirm:** the
+  vendor price is ¥2,900 JPY and the prod cost-model FX table is empty, so it was converted at the
+  vendor's own snapshot (161.23 JPY/USD × 7.20 CNY/USD ≈ 129.50 CNY) — if the owner keeps a
+  different internal rate, fix `cost_minor` before publishing. The description carries the two
+  mandatory warnings the owner dictated: the buyer must message customer service for the plugin
+  link **before** ordering, and must **remove the payment methods / billing information from the
+  Google account first** or the card can be locked and the order fail. Caveat of the manual flow:
+  the buyer's Google session arrives as a chat message (plaintext until recalled) — the reason to
+  add Gemini to the direct engine (sealed credentials) rather than leave this permanent.
+
+- **2026-12-11 Rich text product details: already implemented, no work needed (owner request 11).**
+  `description_i18n` is Markdown rendered server-side at write time into `description_html_i18n`
+  by `app/core/markdown.py` (markdown-it-py with raw HTML off, then an nh3 allowlist): headings,
+  lists, tables, bold/italic/code, blockquotes, **images** (`img src` restricted to our own
+  `/api/v1/files/<uuid>` uploads, so no external beacon) and **hyperlinks** (http/https/mailto,
+  forced `rel="noopener noreferrer nofollow"` + `target=_blank`); relative links such as a file
+  library URL pass through. The admin has `MarkdownEditor.vue` (bold / heading / list / link,
+  paste-and-drag image upload, live preview), and because the stored field is plain Markdown over
+  the admin API, bulk listing and AI-generated descriptions need no new surface. Recorded here so
+  a future session does not re-investigate.
+
 - **2026-12-11 ZovoCard docs refreshed, §6.21 declined, and the captcha wait is named (ADR-069).**
   The owner's new bundle replaced the single `zovocard-openapi.md` with `zovocard-direct.md`
   (top-up + CDK, §6.18–§6.21) and `zovocard-cards.md` (account and card operations, §6.1–§6.17),
