@@ -6,6 +6,62 @@ Update this file in every PR. Phases are defined in [review-v2.md §8](review-v2
 
 **Hand-off 2026-11-18 (after PR #49; the owner's order #29 → #30 → #31 is done on the demo). START HERE.**
 
+- **2026-12-12 `30085d2` deployed to production, demo on the same build, plugin live, Gemini published.**
+  Production had been running the `abacb380` build, so this deploy moved four merges at once:
+  ADR-069's buyer-safe captcha note, **#160** conversation pins, **#161** fallback contact channels
+  and **#162** the file library, with migrations `0048` and `0049` (DB now at `0049_downloads`).
+  Deploy: pre-deploy backup first (`/root/kesiv-backups/predeploy-20261212T012013Z`, dump 2.8 MB +
+  uploads 4.3 MB + config, sha256-verified on the dev box), then `scripts/prod.sh deploy
+  30085d287d76…`: migrate as a one-off while the old release served, rolling update, **digests
+  pinned** in `.env` (api `sha256:5bba7442…`, web `sha256:2bacb164…`, replacing the moving `:main`
+  tag), every service reporting revision `30085d2`, `prod.sh smoke` all-pass, and the `deployed
+  api=30085d2` block written to `/opt/kesiv/image-history.log`. c4 disk was 88 % before and after.
+  Verified in the production DB: `download_files` / `download_versions` / `conversation_pins`
+  exist, RLS is **enabled and forced** on both new tables, and the widened `attachments` checks
+  read `kind IN (image, voice, file, download)` / `purpose IN (chat, product, delivery, download)`.
+  Demo moved to the same build once the dev box's `gh` token regained `read:packages` (owner ran
+  `gh auth refresh`); `demo-update.sh` then worked with the hardening from #163.
+
+- **2026-12-12 test results for the file library (deployed stacks, not CI).** Demo, 23/23 over real
+  HTTP with server-minted sessions (no password handled): a version-less link 404s; a buyer
+  downloads v1; the response is `attachment` + `nosniff` + `CSP: sandbox` + `X-Download-Version`;
+  **the same URL serves the new bytes after an upload and the old bytes again after a rollback**;
+  anonymous is 401 on a `buyer` file and 200 on a `public` one; an ELF renamed `.zip` is 422; a
+  disabled file 404s even for the admin's own link; an agent and a buyer both get 403 on
+  `/admin/downloads`; the test rows were deleted at the end. Production, 14/14 against the real
+  archive: the served bytes hash to the recorded `sha256` (`7f1288e1…`, identical to the source
+  ZIP on the dev box), `Cache-Control: private`, the bytes are **not** reachable through
+  `/files/<id>` (404 for the buyer, 401 anonymous), and the library is 403 for a buyer.
+
+- **2026-12-12 the Google-cookie helper is in the production library; the Gemini listing is live.**
+  Entry `ce8b4336-fb1e-48b4-a381-e4fce790de1e`, slug `google-cookie-extension`, version **1.0.0**
+  (19 050 B, `sha256 7f1288e1…`, name normalised to `google-cookie-exporter.zip`),
+  `visibility=buyer`, stable link `/api/v1/downloads/google-cookie-extension/file`. **The link is
+  deliberately not in any product description:** the owner's rule is that a buyer messages customer
+  service before ordering, and `visibility=buyer` would otherwise let any signed-in account fetch
+  it. CS pastes the link in the chat; it never changes when the plugin is replaced, which was the
+  point of the slug. The demo holds a 229-byte placeholder under the same slug on purpose — the
+  real helper is not published on a host where anyone can register.
+  Gemini product `45761287-ddde-473c-bfab-11f67ad39b1c` is now **active** (158.00 CNY, cost 129.50,
+  stock 3, manual, 24 h ETA / after-sales; `product.updated` audited), taking the catalogue from 10
+  to 11 active products. The cost still rests on the FX assumption (JPY 2 900 ÷ 161.23 JPY/USD ×
+  7.20 CNY/USD) because the production cost-model FX table is empty.
+
+- **Open after this deploy (2026-12-12):**
+  1. **#164 — production backups are unencrypted.** c4 cannot run the v2 age backup (no `age`, no
+     recipient files), so `/opt/kesiv/backup.sh` (v1) still writes a plaintext dump, uploads and a
+     `config-*.tgz` that **contains `secrets/`, i.e. the vault keys**, on c4 and on the dev box.
+     Needs `age` + two recipient files on c4 and the private keys kept off both hosts. The stale
+     `#28` pointer in `scripts/prod.sh` (a closed pricing issue) now points at #164.
+  2. The two library rows on production were created by an ops script through the service layer
+     (the admin routes need a signed-in admin, and admin sign-in needs the owner's 2FA code), so
+     there are **no `download.created` / `download.version_added` audit rows** for them — only
+     `created_by` + `created_at` on the rows themselves and this entry. Writing audit rows by hand
+     was refused on purpose. To have the audit trail, re-create the entry from the admin console.
+  3. Unchanged risks: c4 root filesystem at 88 % (~1.8 GB reclaimable in the `rollback-*` images),
+     Polygon off in BEpusdt, no real-money USDT test yet, and the dev/prod SSH passwords still
+     unrotated.
+
 - **2026-12-12 the demo has been serving stale images since ~2026-12-11 noon — it needs one
   credential from the owner.** `deploy/demo-update.sh` pulls `ghcr.io/…:main`, the package is
   **private**, and the dev box's `gh` token now carries only `gist, read:org, repo, workflow` — no
