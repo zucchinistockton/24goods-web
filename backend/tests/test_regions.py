@@ -8,7 +8,7 @@ from decimal import Decimal
 from sqlalchemy import text
 
 from tests.test_procurement_direct import DUp, _vendor
-from tests.test_procurement_vcc import _rows, _zovo
+from tests.test_procurement_vcc import _rows, _sql, _zovo
 from tests.test_variants import add_variant
 
 API = "/api/v1"
@@ -450,3 +450,55 @@ def test_region_offered_fails_closed_for_a_pinned_country_without_a_vendor_list(
     assert region_offered(empty, None) is True  # no pinned country: unaffected
     some = PlanCatalog("gpt", 1, regions=(("PH", "PHP"),))
     assert region_offered(some, "PH") is True and region_offered(some, "EG") is False
+
+
+async def test_the_product_page_asks_for_the_account_its_variant_sources_really_buy(env):
+    """The product page has no variant chosen yet, so the kind of account it asks for comes from
+    every usable direct source of the product - including the ones on its variants.
+
+    It used to ask with ``variant_id=None``, which matches product-level sources only, so every
+    region-priced product (whose sources all live on variants) answered "not known". That was
+    invisible while ChatGPT was the only one, because the checkout sheet treats an unknown kind as
+    ChatGPT; a Gemini buyer would have been told to copy a ChatGPT session.
+    """
+    up, sid = await _gen_setup(env, "upstream_direct")
+    try:
+        admin, _ = await env.login("admin")
+        assert (await admin.put(OPT, json={"region_allowlist": ["PH", "US"]})).status_code == 200
+        r = await admin.put(
+            f"{API}/admin/procurement/pricing/settings",
+            json={"fx": {"currency": "CNY", "per_usd": "7.2"}},
+        )
+        assert r.status_code == 200, r.text
+        r = await admin.post(
+            GEN,
+            json={
+                "product_id": str(up.product.id), "supplier_id": str(sid), "plans": ["plus"],
+                "regions": ["PH", "US"], "cost_estimate": "6.5", "card_id": 4242,
+                "vendor_product": "gpt",
+            },
+        )  # fmt: skip
+        assert r.status_code == 200, r.text
+        # only the variants carry a source now, exactly like the live region-priced listings
+        await _sql(env, "DELETE FROM supplier_offers WHERE variant_id IS NULL")
+        await _sql(env, "UPDATE supplier_offers SET enabled = TRUE, last_check_ok = TRUE")
+        rows = await _rows(env, "SELECT id FROM supplier_offers ORDER BY id")
+        assert len(rows) == 2
+        detail = (await env.client().get(f"{API}/products/{up.product.id}")).json()
+        assert detail["delivery_mode"] == "upstream_direct"
+        assert detail["direct_product"] == "gpt"
+        # sources that disagree are never guessed at: the page stays generic
+        await _sql(
+            env,
+            "UPDATE supplier_offers SET params = jsonb_set(params, '{product}', '\"claude\"') "
+            "WHERE id = :i",
+            i=rows[0][0],
+        )
+        detail = (await env.client().get(f"{API}/products/{up.product.id}")).json()
+        assert detail["direct_product"] is None
+        # and so is a product whose only source is switched off
+        await _sql(env, "UPDATE supplier_offers SET enabled = FALSE")
+        detail = (await env.client().get(f"{API}/products/{up.product.id}")).json()
+        assert detail["direct_product"] is None
+    finally:
+        await up.close()

@@ -101,6 +101,18 @@ function summariseGemini(text: string, out: SessionSummary): SessionSummary {
   return out
 }
 
+/**
+ * Which "how to export it" step the checkout sheet shows.
+ *
+ * `gpt` is the only kind that gets the ChatGPT session page: the kind is `null` whenever the
+ * product's sources disagree or none is usable, and an unknown kind must never be handed another
+ * vendor's instructions. `summariseSession` already reads the paste this way.
+ */
+export function sessionHowStep(kind: string | null): 'gemini' | 'gpt' | 'other' {
+  if (kind === 'gemini') return 'gemini'
+  return kind === 'gpt' ? 'gpt' : 'other'
+}
+
 /** ChatGPT (`kind === 'gpt'`): the `chatgpt.com/api/auth/session` document. Other kinds: size only. */
 export function summariseSession(raw: string, kind: string | null, now: number = Date.now()): SessionSummary {
   const text = raw.trim()

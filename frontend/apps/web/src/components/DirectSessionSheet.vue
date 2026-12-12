@@ -13,7 +13,7 @@ import { computed, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import type { DirectProduct } from '@24goods/shared'
 import { api } from '../api'
-import { summariseSession, type SessionSummary } from '../lib/sessionSummary'
+import { sessionHowStep, summariseSession, type SessionSummary } from '../lib/sessionSummary'
 
 /** `check`: the session is read only to check half-price eligibility (not applied to an order) */
 const props = defineProps<{ show: boolean; productId: string | null; known?: DirectProduct | null; purpose?: 'order' | 'check' }>()
@@ -29,6 +29,7 @@ const TAKE_AT = 200
 let held = '' // the pasted session: plain variable, never reactive, never rendered
 const summary = ref<SessionSummary | null>(null)
 const ready = computed(() => (summary.value ? !summary.value.problem : text.value.trim().length >= 8))
+const how = computed(() => sessionHowStep(kind.value))
 
 function forget() {
   held = ''
@@ -82,9 +83,11 @@ const when = (ms: number) => new Intl.DateTimeFormat(locale.value, { dateStyle: 
       <h2>{{ purpose === 'check' ? t('halfcheck.sessionTitle') : t('direct.title') }}</h2>
       <p class="lead">{{ purpose === 'check' ? t('halfcheck.sessionLead') : t('direct.lead') }}</p>
       <ol class="how">
-        <li>{{ kind === 'gemini' ? t('direct.how1gemini') : t('direct.how1') }}</li>
-        <li v-if="kind === 'gemini'" data-testid="how-gemini">{{ t('direct.how2gemini') }}</li>
-        <li v-else-if="kind !== 'claude' && kind !== 'grok'">
+        <li>{{ how === 'gemini' ? t('direct.how1gemini') : t('direct.how1') }}</li>
+        <li v-if="how === 'gemini'" data-testid="how-gemini">{{ t('direct.how2gemini') }}</li>
+        <!-- the ChatGPT session page is shown for ChatGPT and nothing else: an unknown kind gets
+             the neutral step, never instructions for the wrong vendor -->
+        <li v-else-if="how === 'gpt'">
           {{ t('direct.how2gpt') }}
           <a :href="SESSION_URL" target="_blank" rel="noopener noreferrer" class="open-session" data-testid="open-session-page">
             <span>{{ t('direct.openSessionPage') }}</span>
@@ -94,7 +97,7 @@ const when = (ms: number) => new Intl.DateTimeFormat(locale.value, { dateStyle: 
         <li v-else>{{ t('direct.how2other') }}</li>
         <li>{{ t('direct.how3') }}</li>
       </ol>
-      <label class="label" for="direct-session">{{ kind === 'gemini' ? t('direct.labelGemini') : t('direct.label') }}</label>
+      <label class="label" for="direct-session">{{ how === 'gemini' ? t('direct.labelGemini') : t('direct.label') }}</label>
       <div v-if="summary" class="held" :class="{ bad: summary.problem }" role="status" data-testid="session-summary">
         <template v-if="!summary.problem">
           <p class="held-title">{{ t('direct.received', { size: size(summary.bytes) }) }}</p>
@@ -123,7 +126,7 @@ const when = (ms: number) => new Intl.DateTimeFormat(locale.value, { dateStyle: 
         class="area"
         rows="5"
         maxlength="65536"
-        :placeholder="kind === 'gemini' ? t('direct.placeholderGemini') : t('direct.placeholder')"
+        :placeholder="how === 'gemini' ? t('direct.placeholderGemini') : t('direct.placeholder')"
         autocomplete="off"
         autocapitalize="none"
         autocorrect="off"
