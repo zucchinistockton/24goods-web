@@ -6,6 +6,99 @@ Update this file in every PR. Phases are defined in [review-v2.md §8](review-v2
 
 **Hand-off 2026-11-18 (after PR #49; the owner's order #29 → #30 → #31 is done on the demo). START HERE.**
 
+- **2026-12-12 `371199a` (#167) + `df51768` (#168) deployed to production, the five Gemini
+  listings are live, demo on the same build.**
+  Backup first: `/root/kesiv-backups/predeploy-20261212T060041Z-2641c358`, encrypted, manifest
+  verified on c4 and again after the copy off-box. No job or order was in flight. `scripts/prod.sh
+  sync` then `deploy 371199a…`: `run --rm migrate` was a no-op (no new migration in #167 or #168 —
+  the DB stays at `0049_downloads`), rolling update, digests pinned in `.env`
+  (api `sha256:79998ea5…`, web `sha256:b8aec431…`), all four services reporting revision
+  `371199a`, **`prod.sh smoke` 15/15 green**, `record-images` block written to
+  `/opt/kesiv/image-history.log`.
+  **Proof the new engine is the one running** (procurement container, GET requests only, nothing
+  ordered and no card touched — 18/18): `DIRECT_PRODUCTS == ('gpt','claude','grok','gemini')`,
+  `REGIONAL_PRODUCTS == ('gpt','gemini')`, the vendor's live `payment_regions` for Gemini are
+  `[('US','USD'),('JP','JPY')]`, all four plans purchasable, all eight `plan × region` offers
+  resolve to a valid `direct_spec` in USD, and the three shapes that must fail do fail — `PH` is
+  refused, a `JPY` order is refused, and a source with no `payment_country` cannot serve the JP
+  variant (the §Found-(2) guard, live).
+  **The catalogue was built through the real admin HTTP API from inside the api container** with a
+  server-minted owner session (no password handled, one audit row per write), in the only order the
+  guards allow: category → draft product → archived variant → costed source → vendor check →
+  enable source → activate variant → publish. A variant with `plan × region` options and no costed
+  source is refused as `cost_unknown`, and `_price_guard` re-runs on activation, so anything
+  mispriced would have been rejected there rather than sold.
+  * FX set to **1 USD = 6.68 CNY** (owner, xe.com). The stored rate was 6.680778 from 2026-11-19 —
+    23 days old against a `fx_max_age_days` of 7, so every pricing recommendation had been running
+    on a stale rate.
+  * `google-cookie-extension` moved `buyer` → **`public`**: the owner now wants the helper's
+    download link in the product description itself, which is public, so the 2026-12-12 note below
+    ("deliberately not in any product description") is superseded by their instruction.
+  * New category **`gemini`** (sort 5, between `chatgpt` 0 and `ai_tools` 10) — the same treatment
+    the owner gave ChatGPT, instead of five listings in the `ai_tools` catch-all. `/p/<uuid>` does
+    not contain the category, so no existing link changed. Reversible in one console edit.
+  * Five listings: **Plus `d4ba1e39` 65**, **Pro `45761287` 140** (the owner's own live URL,
+    converted from manual to `upstream_direct`), **Ultra 20TB `f44a7160` 688**, **Ultra 30TB
+    `93ea03f2` 1399**, each with JP+US variants at the per-region prices in the table below, plus
+    **`2d8dca1c`** which keeps the manual card-top-up route alive at the old 158 with the old
+    listing's buyer-input popup, ETA, after-sales, cost and stock copied across. The four direct
+    listings have the popup **off** (the direct checkout collects the Google session in its own
+    sheet).
+  * Eight ZovoCard sources (`card_mode: auto_existing`, `payment_country` pinned, `payment_currency:
+    USD`), all eight enabled, all eight variants active. The vendor's own availability check:
+    **six available, both Ultra 30TB offers `funds_insufficient`** — the supplier wallet holds
+    USD 182.45 and that plan needs ~200. That is a stock signal, not a wiring fault:
+    `_direct_availability` → `_auto_card_availability` already gates on funding, so Ultra 30TB
+    shows as out of stock and starts selling by itself once the wallet is topped up.
+  **Found while deploying: `main` CI failed on `test_auth.py::test_register_rate_limit`** (run
+  48952430490) with `[200]*6` instead of `[200]*5 + [429]`, which skipped the GHCR push and left
+  `df51768` without images. Not a regression — `app/core/ratelimit.py` is a **fixed** window
+  (`rl:<name>:<ident>:<now // window_s>`) and registration is 5 per 60 s, so six registrations
+  that each solve a proof of work and write a user can straddle a minute boundary on a loaded
+  runner; the sixth is then only the fourth of its own window and is correctly allowed. The test
+  now pins the clock **inside the limiter module only** (`SimpleNamespace(time=...)` over
+  `ratelimit.time`), so all six share one window while sessions, audit rows and Redis expiry keep
+  real time and the limiter itself is still the real one over real Redis. Redis is flushed per
+  test, so the pinned window always starts empty. Other `429` tests in the suite share the shape
+  but not the exposure: their limits are 30–120 per window over fast requests, where a boundary
+  crossing cannot consume the whole budget. The same one-line remedy applies if one ever flakes.
+  **Second deploy, `df51768` (#168), once the re-run pushed images:** its own backup
+  (`20261212T091445Z-73924fe7`, encrypted, manifest verified on c4 and after the copy off-box —
+  this one also captures the new catalogue rows), then `prod.sh deploy
+  df51768c7748d57044b670a966ba291d480a926e`, all four services on `df51768`, api
+  `sha256:24af993b…`, web `sha256:b98a028b…`, **smoke 15/15**, digests recorded. Note for next
+  time: **GHCR tags are full 40-char shas**, so `prod.sh deploy df51768` fails with
+  `reference not found` before touching anything — pass the whole sha.
+  **Then published, and verified as an anonymous visitor** through the real public API with the
+  shop's Host header (32/33): all five listings public; the helper downloads for a guest (200,
+  19 050 B, `attachment; filename*=UTF-8''google-cookie-exporter.zip`, `application/zip`); every
+  description links it; **`direct_product == "gemini"`** on the three in-stock listings, which is
+  the #168 fix doing its job; each listing sells JP and US with the region priced in its own money
+  (`region_currency` JPY / USD); the order-information popup is off; and none of
+  `cost_estimate`, `zovocard`, `payment_country`, `card_mode` or `__Secure` appears anywhere in a
+  public payload.
+  The one non-PASS is **Ultra 30TB's `direct_product` is `null`**, and it is correct behaviour, not
+  a defect: `direct_product_for_page` reads only *usable* sources (`enabled` **and**
+  `last_check_ok`), and both 30TB sources carry `last_check_ok=false` from the
+  `funds_insufficient` check. So the page falls back to the neutral step — which since #168 is a
+  generic instruction and no longer ChatGPT's. `None` can only happen when **no** source is usable,
+  which is exactly when stock is 0 (confirmed: `stock=0` on both 30TB variants, `stock=5` on every
+  other), so no *buyable* page can ever show the wrong instructions. Topping up the wallet flips
+  `last_check_ok`, the stock and the page's answer together.
+  **Demo** moved to `df51768` too (`demo-update.sh`, every container healthy). `e2e/smoke.py`
+  against it passes SPAs + edge headers, CSRF + buyer-blocked-from-admin, the 23-product catalogue,
+  buyer chat with an attached product card, quote 78.80 → order with double-accept rejected, the
+  agent price change with the 70.00 floor enforced, and pay → deliver → reveal 2 codes — then stops
+  at registration on the demo's own `email_verify_on_register` (`invalid_code`), the documented
+  demo-config stop recorded twice already above. CI's E2E on these same images passed in full.
+  **Open after this:** (1) **c4 is at 92 % / 1.8 GB free** — ~2.5 GB is reclaimable from superseded
+  `rollback-*` images, and `docker rmi` is outside what this session may run, so an owner (or an
+  explicit approval) is needed; `prod.sh deploy` only prunes dangling layers. (2) The supplier
+  wallet at **USD 182.45** is the only thing keeping Ultra 30TB off sale. (3) Ultra 30TB's 1.0 % net
+  at 1399 still stands as the owner's call. (4) The vendor also sells **`ai_pro_yearly`** at
+  $199.99 US / $184.71 JP — a year of Pro for roughly what one month of Ultra 30TB costs, not
+  built, worth a listing. (5) ADR-068's `plan` parameter on preflight is still its own change.
+
 - **2026-12-12 Gemini / Google One AI runs on the direct engine (`feat/gemini-direct`, ADR-071).**
   The owner asked for the Gemini listing to work like the GPT ones — direct purchase, automatic
   delivery, Japan or the United States as the billing region. Adding `gemini` meant touching the

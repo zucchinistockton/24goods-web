@@ -145,7 +145,27 @@ async def test_successful_logins_do_not_consume_budget(env):
     assert codes == [200] * 12  # 12 > every limit: only failures are counted
 
 
-async def test_register_rate_limit(env):
+async def test_register_rate_limit(env, monkeypatch):
+    """The sixth registration from one IP inside a window is refused.
+
+    The limiter is a FIXED window (``rl:<name>:<ident>:<now // window_s>``), so six registrations
+    that straddle a minute boundary land in two windows and the sixth is only the fourth of its
+    own — it is allowed, and the test fails having found nothing wrong. Each registration here
+    solves a proof of work and writes a user, so on a loaded CI runner the six take long enough
+    for that to happen: it failed exactly this way on main (run 48952430490, 2026-12-12), which is
+    the worst kind of failure on a security guard because the next person re-runs it instead of
+    reading it.
+    Pinning the clock *inside the limiter module only* puts all six in one window. The stdlib
+    ``time`` stays untouched everywhere else (sessions, audit rows, Redis expiry), and the limiter
+    is still the real one over real Redis — only the window boundary stops moving. Redis is
+    flushed per test, so the pinned window always starts empty.
+    """
+    from types import SimpleNamespace
+
+    from app.core import ratelimit
+
+    monkeypatch.setattr(ratelimit, "time", SimpleNamespace(time=lambda: 1_700_000_000.0))
+
     c = env.client()
     codes = []
     for i in range(6):
