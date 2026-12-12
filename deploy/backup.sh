@@ -40,7 +40,14 @@ if ((${#RUNNING[@]})); then "${DC[@]}" stop -t 45 "${RUNNING[@]}" >/dev/null; fi
 # No live SQLite copy: gateway was cleanly stopped above, and all WAL/SHM files are included.
 archive_volume() {
   docker volume inspect "$1" >/dev/null
-  docker run --rm --network none --read-only --cap-drop ALL --security-opt no-new-privileges \
+  # DAC_READ_SEARCH is the one capability this needs and the weakest that works: the uploads
+  # volume belongs to the app's uid with mode 750, so `--cap-drop ALL` left even root unable to
+  # traverse it and the whole backup died on `tar: can't change directory to '/data'` (c4,
+  # 2026-12-12). It grants read/traverse only - no write bypass - and the mount is :ro with no
+  # network, a read-only rootfs and no-new-privileges. Running as the volume's uid instead would
+  # have to guess that uid per volume and breaks the moment a container is rebuilt.
+  docker run --rm --network none --read-only --cap-drop ALL --cap-add DAC_READ_SEARCH \
+    --security-opt no-new-privileges \
     --memory 128m --pids-limit 64 -v "$1:/data:ro" --entrypoint tar postgres:17-alpine -C /data -czf - .
 }
 archive_volume goods24_uploads | age -R "$RECIPIENTS" > "$STAGE/uploads.tgz.age"
@@ -72,4 +79,23 @@ sync -f "$STAGE"
 mv "$STAGE" "$BK/$TS"
 STAGE=$(mktemp -d "$BK/.cleanup-$TS-XXXXXX")
 echo "backup complete: $TS (encrypted; offsite/restore verification still required)"
-# No automatic pruning: require offsite receipt AND a tested retention/recovery policy.
+# Retention, added 2026-12-12 (issue #164). The rule stays "require an offsite receipt", but
+# keeping every generation forever is not an option on c4: the root filesystem sits at ~88 % and a
+# nightly generation is ~16 MB, so unbounded growth fills the disk in months. So prune only what is
+# provably safe to lose - a generation that is COMPLETE, carries the OFFSITE_VERIFIED receipt
+# `scripts/prod.sh backup` writes after copying and checksumming the set onto another host, and is
+# older than KEEP_DAYS - and never drop below KEEP_MIN generations, verified or not.
+KEEP_DAYS=${BACKUP_KEEP_DAYS:-14}
+KEEP_MIN=${BACKUP_KEEP_MIN:-3}
+mapfile -t GENS < <(find "$BK" -mindepth 2 -maxdepth 2 -name COMPLETE -printf '%h\n' | sort)
+kept=${#GENS[@]}
+for gen in "${GENS[@]}"; do          # oldest first: the timestamp prefix sorts chronologically
+  ((kept > KEEP_MIN)) || break
+  [[ -f "$gen/OFFSITE_VERIFIED" ]] || continue
+  [[ -n $(find "$gen/COMPLETE" -mtime +"$KEEP_DAYS" -print -quit) ]] || continue
+  rm -rf -- "$gen" && kept=$((kept - 1)) \
+    && echo "pruned $(basename "$gen"): offsite-verified and older than $KEEP_DAYS days"
+done
+# A crashed run can leave a staging directory behind; it is never a complete set.
+find "$BK" -mindepth 1 -maxdepth 1 -type d -name '.partial-*' -mtime +1 -exec rm -rf -- {} +
+find "$BK" -mindepth 1 -maxdepth 1 -type d -name '.cleanup-*' -mtime +1 -exec rm -rf -- {} +
