@@ -75,6 +75,37 @@ async def target_available(
     return row is not None
 
 
+async def direct_product_for_page(
+    db: AsyncSession, product_id: uuid.UUID, *, exclude_sandbox: bool = False
+) -> str | None:
+    """Which kind of account the PRODUCT PAGE must ask the buyer to connect: the one vendor
+    product that every usable direct source of this product buys, whether those sources sit on
+    the product or on one of its variants. ``None`` when they disagree or there are none, and the
+    page then explains it generically.
+
+    Deliberately not :func:`direct_target_product`: that one answers for ONE target and the order
+    path depends on its exact match (a variant's offer must never answer for the variant-less
+    target). The page has no variant chosen yet, and the page was asking it with ``variant_id``
+    ``None`` - so for every product whose sources live on its variants, which is every region-
+    priced one, the answer was always "not known". That was invisible while GPT was the only such
+    product, because the checkout sheet falls back to the ChatGPT instructions; for Gemini the
+    buyer would have been told to copy a ChatGPT session.
+    """
+    rows = await db.execute(
+        _base()
+        .add_columns(SupplierOffer.params)
+        .where(
+            SupplierOffer.product_id == product_id,
+            SupplierOffer.kind == "direct",
+            *_usable(),
+            *((SupplierAccount.env != "sandbox",) if exclude_sandbox else ()),
+        )
+    )
+    products = {str((params or {}).get("product")) for _pid, _vid, params in rows.all()}
+    products.discard("None")
+    return products.pop() if len(products) == 1 else None
+
+
 async def direct_target_product(
     db: AsyncSession,
     product_id: uuid.UUID,

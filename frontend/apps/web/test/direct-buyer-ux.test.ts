@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest'
 import type { ProductVariant } from '@24goods/shared'
 import { defaultOptionVariant, regionsOf } from '../src/lib/variantOptions'
 import { defaultVariantId } from '../src/lib/variants'
-import { maskEmail, summariseSession } from '../src/lib/sessionSummary'
+import { maskEmail, sessionHowStep, summariseSession } from '../src/lib/sessionSummary'
 
 const v = (id: string, plan: string, region: string, price: string, stock: number | null = 5): ProductVariant => ({
   id,
@@ -110,5 +110,22 @@ describe('session paste summary', () => {
       expect(summariseSession('{"cookies":[]}', 'gemini', NOW).problem).toBe('incomplete')
       expect(summariseSession('{"email":"buyer@gmail.com"}', 'gemini', NOW).problem).toBe('missing_token')
     })
+  })
+})
+
+describe('the checkout sheet never shows another vendor’s instructions', () => {
+  it('only ChatGPT gets the ChatGPT session page', () => {
+    expect(sessionHowStep('gpt')).toBe('gpt')
+    expect(sessionHowStep('gemini')).toBe('gemini')
+    // null = the product's sources disagree, or none is usable yet. It used to fall through to
+    // the ChatGPT branch, which would have told a Gemini buyer to copy a ChatGPT session.
+    for (const kind of [null, 'claude', 'grok', 'something-new']) {
+      expect(sessionHowStep(kind)).toBe('other')
+    }
+  })
+  it('an unknown kind is summarised by size only, never parsed as a ChatGPT document', () => {
+    const s = summariseSession('{"user":{"email":"a@b.com"}}', null)
+    expect(s.problem).toBeNull()
+    expect(s.account).toBeNull()
   })
 })

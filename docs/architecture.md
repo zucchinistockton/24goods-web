@@ -1333,6 +1333,16 @@ live `payment_regions` instead of assuming it. `gemini_prices[]` is parsed into 
 amount, because the vendor cancels the renewal itself and the first period *is* the purchase. A price that
 cannot be read is dropped rather than guessed, so the order is refused as `quote_missing` before any charge.
 
+The product page learns the credential type from a **page-only** reader. `direct_target_product`
+answers for one target and the order path depends on its exact match, so a variant's source must
+never answer for the variant-less target; the page, which has no variant chosen, asked it with
+`variant_id=None` and therefore always got "not known" for a region-priced listing. Since the
+checkout sheet treated an unknown kind as ChatGPT, a Gemini buyer would have been pointed at
+`chatgpt.com/api/auth/session`. `direct_product_for_page` instead takes the one vendor product that
+every usable direct source of the product buys, wherever those sources sit, and `None` when they
+disagree — and the sheet now shows the ChatGPT page only for `gpt`, so an unknown kind gets a
+neutral step rather than the wrong vendor's instructions.
+
 Being region-priced also puts Gemini on the right side of one existing guard. `source_matches_options` lets a
 source that names no `payment_country` sell any region as long as the product is not GPT, because Grok and
 Claude cost the same USD everywhere — the region is only a label for them. Gemini's regions have *different*

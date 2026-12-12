@@ -38,6 +38,17 @@ Update this file in every PR. Phases are defined in [review-v2.md §8](review-v2
     `GEMINI_PREFLIGHT_UNAVAILABLE` is `UNAVAILABLE`, so the job waits rather than ordering unchecked.
   * Buyer side: the checkout sheet and the paste summary branch on the product, and the summary
     checks the same six cookie names the server does, so a useless export is caught before payment.
+  **Found while doing it (4), the one that would have been visible to buyers:** the product page
+  asked `direct_target_product(product_id, None)` for the kind of account to collect, and
+  `variant_id=None` matches **product-level** sources only. Every region-priced listing keeps its
+  sources on its variants, so the answer was always "not known" — and the checkout sheet treated an
+  unknown kind as ChatGPT, down to the `chatgpt.com/api/auth/session` link. A Gemini buyer would
+  have been told to copy a ChatGPT session. Fixed with a page-only
+  `direct_product_for_page(product_id)` (the one vendor product every usable direct source of the
+  product buys, product-level or variant, else `None`); `direct_target_product` keeps its exact
+  per-target match, because the order path depends on it. The sheet now shows the ChatGPT page for
+  `gpt` and nothing else, so an unknown kind gets the neutral step instead of another vendor's
+  instructions.
   **Found while doing it (3):** CI failed once on
   `test_procurement_vcc_audit.py::test_card_secret_never_leaves_the_vault_strict_sweep`, which
   sweeps every HTTP body, table and pub/sub message for the card secret. Its CVV check used digit
