@@ -38,6 +38,13 @@ Update this file in every PR. Phases are defined in [review-v2.md §8](review-v2
     `GEMINI_PREFLIGHT_UNAVAILABLE` is `UNAVAILABLE`, so the job waits rather than ordering unchecked.
   * Buyer side: the checkout sheet and the paste summary branch on the product, and the summary
     checks the same six cookie names the server does, so a useless export is caught before payment.
+  **Found while doing it (3):** CI failed once on
+  `test_procurement_vcc_audit.py::test_card_secret_never_leaves_the_vault_strict_sweep`, which
+  sweeps every HTTP body, table and pub/sub message for the card secret. Its CVV check used digit
+  boundaries, but all ten digits are hex, so a random UUID in the jobs list (`...a7391b-...`)
+  counted as a leaked CVV — roughly a one-in-a-thousand false failure on a security invariant,
+  which is the worst kind: the next person re-runs it instead of reading it. The boundary is hex
+  now, and a new unit test asserts the sweep still fires on the five shapes a real leak takes.
   **Found while doing it (2):** `source_matches_options` exempted every non-GPT product from the
   region check, because Grok and Claude cost the same USD everywhere. Gemini's regions have
   different prices, so the exemption would have allowed a source with no `payment_country` — the

@@ -620,6 +620,15 @@ async def _all_dumps(env) -> dict[str, str]:
 
 
 def _leaks(text: str, pan: str, exp: str, cvv: str) -> list[str]:
+    """Which parts of the card the text gives away.
+
+    The CVV is four digits, so it needs a word boundary or every longer number containing it
+    would count. Digit boundaries alone are not enough: all ten digits are also hex, so a random
+    UUID in the body ("...a7391b-...") matched and failed this test in CI about one run in a
+    thousand - a flaky security test is worse than none, because the next failure gets re-run
+    instead of read. A leaked CVV is always a field value or a `----` part, so its neighbours are
+    quotes, separators or whitespace, never hex.
+    """
     import re
 
     found = []
@@ -627,11 +636,30 @@ def _leaks(text: str, pan: str, exp: str, cvv: str) -> list[str]:
         found.append("pan")
     if exp in text:
         found.append("expiry")
-    if re.search(rf"(?<![0-9]){re.escape(cvv)}(?![0-9])", text):
+    if re.search(rf"(?<![0-9A-Fa-f]){re.escape(cvv)}(?![0-9A-Fa-f])", text):
         found.append("cvv")
     if f"{pan}----{exp}----{cvv}" in text:
         found.append("secret")
     return found
+
+
+def test_the_leak_sweep_catches_a_leak_and_not_an_identifier() -> None:
+    """The sweep below is only worth running if it still fires on the shapes a real leak takes."""
+    pan, exp, cvv = "5378000000000042", "11/31", "7391"
+    for leaked in (
+        f'{{"cvv":"{cvv}"}}',
+        f"{pan}----{exp}----{cvv}",
+        f"card cvv = {cvv}\n",
+        f"[{cvv}]",
+        f"cvv={cvv}&x=1",
+    ):
+        assert "cvv" in _leaks(leaked, pan, exp, cvv), leaked
+    for innocent in (
+        '{"id":"6a7391bc-0b1e-4c2d-8e3f-000000000000"}',  # a UUID that happens to contain it
+        '{"amount_minor":17391}',
+        '{"ref":"deadbeef7391cafe"}',
+    ):
+        assert _leaks(innocent, pan, exp, cvv) == [], innocent
 
 
 async def test_card_secret_never_leaves_the_vault_strict_sweep(env, vup, caplog):
