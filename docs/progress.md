@@ -6,6 +6,24 @@ Update this file in every PR. Phases are defined in [review-v2.md §8](review-v2
 
 **Hand-off 2026-11-18 (after PR #49; the owner's order #29 → #30 → #31 is done on the demo). START HERE.**
 
+- **2026-12-12 the demo has been serving stale images since ~2026-12-11 noon — it needs one
+  credential from the owner.** `deploy/demo-update.sh` pulls `ghcr.io/…:main`, the package is
+  **private**, and the dev box's `gh` token now carries only `gist, read:org, repo, workflow` — no
+  `read:packages` — so `docker login` is refused and the pull is denied. The script hid that
+  failure (`>/dev/null 2>&1` with no check) and left the old containers running, so it reported
+  nothing while the demo sat on the #155-era image: **#156, #159, #160 (pins), #161 (contacts) and
+  #162 (file library) are not visible on https://demo.kesiv.com.** An anonymous pull does not work.
+  **Owner action:** mint a PAT with only `read:packages` and expose it as `GHCR_TOKEN` (the script
+  already prefers it over the `gh` token), or run `gh auth refresh -h github.com -s read:packages`
+  on the dev box. Keeping the narrow token is the right end state — the broad `gh` token in
+  `docker login` was already a flagged risk. Fixed in this PR: the login failure now exits 1, and
+  the script reads only `API_IMAGE` / `WEB_IMAGE` / `PUBLISH_HTTP` instead of sourcing
+  `deploy/.env` — sourcing died with exit 127 on `REDEEM_HOST=redeemdemo.kesiv.com, http://…`
+  (an unquoted Caddy *site address list*: legal for compose's `--env-file`, not for `source`), and
+  it also kept every demo secret out of the deploy shell. The value was quoted on the demo host
+  (backup `.env.bak-20261212-redeemquote`); compose resolves it byte-identically. `scripts/prod.sh`
+  never sources `.env`, so production deploys were never exposed to this.
+
 - **2026-12-11 Admin file library with versions (`feat/download-library`, owner requests 9+10).**
   The owner wants to hand buyers the Google-cookie plugin ZIP and PDF guides from the product
   details, and said the backend should own the updates: *"the plugin may be updated … we wouldn't
