@@ -6,8 +6,15 @@ set -euo pipefail
 cd "$(dirname "$0")/.."
 REPO="${REPO:-zucchinistockton/24goods-web}"
 COMPOSE=(docker compose -f deploy/docker-compose.yml --env-file deploy/.env --profile demo)
-# shellcheck disable=SC1091
-source deploy/.env
+# Read only the three settings this script needs instead of sourcing the file: compose's
+# --env-file parser takes a whole line as the value, but `source` runs it, so one unquoted value
+# with a space (REDEEM_HOST is a Caddy *site address list*) killed the deploy with exit 127.
+# It also keeps every demo secret out of this shell's environment.
+env_get() { sed -n "s/^$1=//p" deploy/.env | tail -1 | sed -e 's/^"\(.*\)"$/\1/' -e "s/^'\(.*\)'\$/\1/"; }
+API_IMAGE="$(env_get API_IMAGE)"
+WEB_IMAGE="$(env_get WEB_IMAGE)"
+PUBLISH_HTTP="$(env_get PUBLISH_HTTP)"
+[[ -n "$API_IMAGE" && -n "$WEB_IMAGE" ]] || { echo "deploy/.env: API_IMAGE / WEB_IMAGE missing" >&2; exit 1; }
 
 git fetch -q origin main && git merge -q --ff-only origin/main || echo "warn: git fast-forward skipped"
 
@@ -16,8 +23,14 @@ before="$(img_id "$API_IMAGE")$(img_id "$WEB_IMAGE")"
 # Private GHCR: log in only for the pull, never leave the (broad-scope) gh token in
 # ~/.docker/config.json. Prefer a dedicated read:packages token via GHCR_TOKEN.
 gh_token="${GHCR_TOKEN:-$(gh auth token)}"
-printf '%s' "$gh_token" | docker login ghcr.io -u "${GHCR_USER:-zucchinistockton}" --password-stdin >/dev/null 2>&1
 trap 'docker logout ghcr.io >/dev/null 2>&1 || true' EXIT
+# Fail loudly: a swallowed login error left the demo serving a 12-hour-old image while the script
+# reported success (the gh token had lost `read:packages`, and the package is private).
+if ! printf '%s' "$gh_token" | docker login ghcr.io -u "${GHCR_USER:-zucchinistockton}" \
+     --password-stdin >/dev/null 2>&1; then
+  echo "ghcr.io login failed: GHCR_TOKEN (or the gh token) needs the read:packages scope" >&2
+  exit 1
+fi
 "${COMPOSE[@]}" pull -q api web
 docker logout ghcr.io >/dev/null 2>&1 || true
 after="$(img_id "$API_IMAGE")$(img_id "$WEB_IMAGE")"
