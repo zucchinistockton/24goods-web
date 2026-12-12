@@ -30,6 +30,7 @@ from app.modules.admin.variants import source_cost_guard
 from app.modules.catalog.regions import is_half_plan, options_of, source_matches_options
 from app.procurement.funding import funding_card_clash
 from app.suppliers.base import OfferSpec
+from app.suppliers.direct_credential import DirectProduct
 from app.suppliers.zovocard import direct as dr
 from app.suppliers.zovocard.direct import direct_spec
 from app.suppliers.zovocard.supplier import cdk_issue_body, vcc_spec
@@ -56,7 +57,7 @@ class OfferParams(BaseModel):
     plan: str | None = Field(default=None, pattern=r"^[a-z0-9_]{1,40}$")
     # ``cdk``: GPT only (vendor appendix A.5; defaults to gpt). ``direct``: REQUIRED and one of the
     # vendor's closed list (an unknown product is silently turned into a GPT order by the vendor)
-    product: Literal["gpt", "claude", "grok"] | None = None
+    product: DirectProduct | None = None
     payment_country: str | None = Field(default=None, pattern=r"^[A-Z]{2}$")
     payment_currency: str | None = Field(default=None, pattern=r"^[A-Z]{3}$")  # direct, GPT only
     # direct: the funding card (a card of OUR vendor account) the supplier pays with

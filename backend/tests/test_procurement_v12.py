@@ -250,7 +250,7 @@ async def test_probe_round_trip_updates_health_and_audits(env, proc):
     assert r.status_code == 200, r.text
     report = r.json()["report"]
     assert report["ok"] is True and report["auth_ok"] is True and report["ip_allowed"] is True
-    assert report["spendable_balance"] == "12.34" and report["purchasable_plans"] == 5
+    assert report["spendable_balance"] == "12.34" and report["purchasable_plans"] == 7
     assert report["permissions"] == {"direct": True, "cards": True}
     sup = r.json()["supplier"]
     assert sup["health"] == "ok" and sup["last_balance"] == "12.34" and sup["last_probe_at"]

@@ -82,8 +82,9 @@ const when = (ms: number) => new Intl.DateTimeFormat(locale.value, { dateStyle: 
       <h2>{{ purpose === 'check' ? t('halfcheck.sessionTitle') : t('direct.title') }}</h2>
       <p class="lead">{{ purpose === 'check' ? t('halfcheck.sessionLead') : t('direct.lead') }}</p>
       <ol class="how">
-        <li>{{ t('direct.how1') }}</li>
-        <li v-if="kind !== 'claude' && kind !== 'grok'">
+        <li>{{ kind === 'gemini' ? t('direct.how1gemini') : t('direct.how1') }}</li>
+        <li v-if="kind === 'gemini'" data-testid="how-gemini">{{ t('direct.how2gemini') }}</li>
+        <li v-else-if="kind !== 'claude' && kind !== 'grok'">
           {{ t('direct.how2gpt') }}
           <a :href="SESSION_URL" target="_blank" rel="noopener noreferrer" class="open-session" data-testid="open-session-page">
             <span>{{ t('direct.openSessionPage') }}</span>
@@ -93,7 +94,7 @@ const when = (ms: number) => new Intl.DateTimeFormat(locale.value, { dateStyle: 
         <li v-else>{{ t('direct.how2other') }}</li>
         <li>{{ t('direct.how3') }}</li>
       </ol>
-      <label class="label" for="direct-session">{{ t('direct.label') }}</label>
+      <label class="label" for="direct-session">{{ kind === 'gemini' ? t('direct.labelGemini') : t('direct.label') }}</label>
       <div v-if="summary" class="held" :class="{ bad: summary.problem }" role="status" data-testid="session-summary">
         <template v-if="!summary.problem">
           <p class="held-title">{{ t('direct.received', { size: size(summary.bytes) }) }}</p>
@@ -122,7 +123,7 @@ const when = (ms: number) => new Intl.DateTimeFormat(locale.value, { dateStyle: 
         class="area"
         rows="5"
         maxlength="65536"
-        :placeholder="t('direct.placeholder')"
+        :placeholder="kind === 'gemini' ? t('direct.placeholderGemini') : t('direct.placeholder')"
         autocomplete="off"
         autocapitalize="none"
         autocorrect="off"

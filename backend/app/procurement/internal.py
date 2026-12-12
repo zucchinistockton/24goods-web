@@ -35,6 +35,7 @@ from app.procurement import (
     support_session,
 )
 from app.procurement.context import ProcurementContext
+from app.suppliers.direct_credential import DIRECT_PRODUCTS
 
 log = logging.getLogger("app.procurement.internal")
 
@@ -121,7 +122,7 @@ def create_procurement_app(ctx: ProcurementContext) -> Starlette:
             product = str(data.get("product") or "gpt")
         except (ValueError, KeyError, TypeError, AttributeError):
             return _err(422, "validation", "tenant_id (UUID) is required")
-        if product not in ("gpt", "claude", "grok"):
+        if product not in DIRECT_PRODUCTS:
             return _err(422, "validation", "unknown product")
         allowed, reset = await hit(ctx.redis, "proc:regions", str(tenant_id), 30, 600)
         if not allowed:
@@ -185,7 +186,7 @@ def create_procurement_app(ctx: ProcurementContext) -> Starlette:
             return _err(422, "validation", "tenant_id, the target, nonce and blob are required")
         finally:
             body = b""
-        if target.vendor_product not in ("gpt", "claude", "grok"):
+        if target.vendor_product not in DIRECT_PRODUCTS:
             return _err(422, "validation", "unknown product")
         allowed, reset = await hit(ctx.redis, "proc:half-diag", str(tenant_id), 20, 600)
         if not allowed:
@@ -368,7 +369,7 @@ def create_procurement_app(ctx: ProcurementContext) -> Starlette:
             return got
         data, tid, sid = got
         product = str(data.get("product") or "gpt")
-        if product not in ("gpt", "claude", "grok"):
+        if product not in DIRECT_PRODUCTS:
             return _err(422, "validation", "unknown product")
         try:
             return JSONResponse(await cardpool.pool(ctx, tid, sid, product), headers=NO_STORE)
@@ -381,9 +382,7 @@ def create_procurement_app(ctx: ProcurementContext) -> Starlette:
             return got
         data, tid, sid = got
         product, plan = str(data.get("product") or ""), str(data.get("plan") or "")
-        if product not in ("gpt", "claude", "grok") or not re.fullmatch(
-            r"[A-Za-z0-9_.-]{1,48}", plan
-        ):
+        if product not in DIRECT_PRODUCTS or not re.fullmatch(r"[A-Za-z0-9_.-]{1,48}", plan):
             return _err(422, "validation", "product and plan are required")
         try:
             return JSONResponse(
@@ -408,7 +407,7 @@ def create_procurement_app(ctx: ProcurementContext) -> Starlette:
             return got
         data, tid, sid = got
         product, patch = data.get("product"), data.get("patch")
-        if product not in ("gpt", "claude", "grok") or not isinstance(patch, dict):
+        if product not in DIRECT_PRODUCTS or not isinstance(patch, dict):
             return _err(422, "validation", "product and patch are required")
         try:
             return JSONResponse(

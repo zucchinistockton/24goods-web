@@ -12,6 +12,7 @@ from decimal import Decimal
 from sqlalchemy import text
 
 from app.procurement import risk
+from app.suppliers.direct_credential import DIRECT_PRODUCTS
 from tests.test_procurement_direct import (  # noqa: F401  (fixture helpers)
     DUp,
     _vendor,
@@ -217,7 +218,9 @@ async def test_rules_are_read_edited_audited_and_compared_with_the_cost_model(en
     r = await admin.get(f"{API}/rules")
     assert r.status_code == 200, r.text
     body = r.json()
-    assert set(body["rules"]) == {"gpt", "claude", "grok"}
+    # every direct product has a rule row: read from the enum, so a new product cannot be
+    # added to the engine and left out of the card pool's rules unnoticed
+    assert set(body["rules"]) == set(DIRECT_PRODUCTS)
     assert body["rules"]["gpt"]["light_max_uses"] == 5 and body["cost_model_max_auto_switches"] == 2
     r = await admin.put(
         f"{API}/rules/claude",

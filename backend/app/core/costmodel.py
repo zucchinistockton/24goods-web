@@ -21,7 +21,7 @@ SETTINGS_KEY = "cost_model"
 CENT = Decimal("0.01")
 MICRO = Decimal("0.000001")
 MAX_TARGETS = 500
-DIRECT_PRODUCTS = ("gpt", "grok", "claude")
+DIRECT_PRODUCTS = ("gpt", "grok", "claude", "gemini")
 CARD_TIERS = ("standard", "pro20x")
 MONEY_RE = re.compile(r"^[0-9]{1,9}(\.[0-9]{1,6})?$")
 
@@ -61,7 +61,8 @@ _INT_FIELDS: dict[str, tuple[int, int, int]] = {  # default, lo, hi
     # digit (9 -> ...9, 8 -> ...8; 0 = plain rounding to ``round_step_minor``)
     "price_ending": (0, 0, 9),
 }
-DEFAULT_SERVICE_FEE = {"gpt": "0.30", "grok": "0.15", "claude": "0"}
+# vendor ``registry[].service_fee_usd_minor``, read live 2026-12-12: Gemini charges none
+DEFAULT_SERVICE_FEE = {"gpt": "0.30", "grok": "0.15", "claude": "0", "gemini": "0"}
 DEFAULT_USES = {"standard": 3, "pro20x": 3}
 
 DEFAULTS: dict[str, Any] = {

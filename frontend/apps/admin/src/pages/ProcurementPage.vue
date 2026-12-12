@@ -12,6 +12,7 @@ import {
   PLAN_RE,
   createCardsApi,
   createProcurementApi,
+  DIRECT_VENDOR_PRODUCTS,
   type CostGroup,
   type CostSummaryRow,
   type JobAction,
@@ -836,9 +837,7 @@ onMounted(() => {
           <template v-else>
             <el-form-item v-if="isDirect" :label="t('procurement.src.directProduct')">
               <el-select v-model="srcDlg.direct_product" style="width: 100%">
-                <el-option value="gpt" label="ChatGPT" />
-                <el-option value="claude" label="Claude" />
-                <el-option value="grok" label="Grok" />
+                <el-option v-for="p in DIRECT_VENDOR_PRODUCTS" :key="p" :value="p" :label="t(`procurement.src.prod.${p}`)" />
               </el-select>
             </el-form-item>
             <el-form-item v-if="isDirect" :label="t('procurement.src.cardMode')">

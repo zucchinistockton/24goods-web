@@ -34,10 +34,11 @@ from app.core.resources import Resources
 from app.models import SupplierAccount, Tenant, User
 from app.modules.admin.payment_gateways import session_admin
 from app.procurement import risk
+from app.suppliers.direct_credential import DirectProduct
 
 router = APIRouter(prefix="/admin/procurement/cards", tags=["admin"])
 
-Product = Literal["gpt", "claude", "grok"]
+Product = DirectProduct  # the ENUM LOCK, defined once in app.suppliers.direct_credential
 EDITABLE = (
     "count_failures",
     "light_max_uses",

@@ -11,6 +11,7 @@ import { isApiError } from '@24goods/shared'
 import { client } from '../api'
 import {
   createCardsApi,
+  DIRECT_VENDOR_PRODUCTS,
   type CardProduct,
   type CardPool,
   type CardRule,
@@ -26,7 +27,7 @@ const emit = defineEmits<{ risk: [level: 'ok' | 'warning' | 'critical'] }>()
 const api = createCardsApi(client)
 const auth = useAuthStore()
 const { t, te } = useI18n()
-const PRODUCTS: CardProduct[] = ['gpt', 'claude', 'grok']
+const PRODUCTS: CardProduct[] = [...DIRECT_VENDOR_PRODUCTS]
 
 const suppliers = ref<CardSupplier[]>([])
 const supplierId = ref('')

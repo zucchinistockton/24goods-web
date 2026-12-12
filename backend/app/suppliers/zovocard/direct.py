@@ -4,9 +4,10 @@ The supplier performs the subscription on the BUYER's own account with the accou
 buyer supplied. This module holds no I/O and never sees a credential except as an argument of
 :func:`direct_body` (which builds the one request body; the caller sends it and drops it).
 
-* ENUM LOCK: ``product`` is one of ``gpt|claude|grok`` (the vendor's closed list), always sent
-  explicitly. The vendor silently turns an unknown ``product`` into ``gpt`` and charges it
-  (pitfall 1), so anything else is refused HERE, before any call.
+* ENUM LOCK: ``product`` is one of ``gpt|claude|grok|gemini`` (our subset of the vendor's closed
+  list), always sent explicitly - on the order AND on the read-only preflight. The vendor silently
+  turns an unknown (or missing) ``product`` into ``gpt`` and charges it (pitfall 1), so anything
+  else is refused HERE, before any call.
 * ``client_request_id`` is derived from the job id (80 chars max): the vendor returns the original
   order for a repeated ``client_request_id``, a second protection next to the Idempotency-Key.
 * Order status -> outcome (:func:`order_phase`): completed = done; queued / running / ... =
@@ -33,6 +34,12 @@ MAX_CARD_ID = 10**12
 
 # Claude / Grok are constant USD prices: the vendor's pitfall 3 says to send US / USD explicitly
 USD_PRODUCTS = ("claude", "grok")
+# the vendor prices these per payment region, so a region an offer pins must still be offered
+REGIONAL_PRODUCTS = ("gpt", "gemini")
+# Gemini (vendor §6.18.0.2): ONLY these two payment countries, and the order is always booked in
+# USD - a ``payment_currency`` we send is ignored, the card is charged in the region's local money.
+GEMINI_COUNTRIES = ("US", "JP")
+GEMINI_CURRENCY = "USD"
 
 # order statuses (vendor §6.18.5 / §6.18.7 / §7.5). Anything not listed here is treated as still
 # in progress (never as success): the pending bound in the engine ends an order that never moves.
@@ -101,7 +108,8 @@ def direct_spec(offer: OfferSpec) -> DirectSpec | None:
     ``product`` is REQUIRED (no default: a missing one would be a silent ``gpt`` order) and must be
     in the closed enum; ``plan`` is the registry key, never a ``*_renew`` (card binding) or
     ``credit*`` (add-on) key; ``card_id`` is the funding card. Claude / Grok are pinned to
-    ``US`` / ``USD``; a GPT offer may name a ``payment_country`` + ``payment_currency`` pair."""
+    ``US`` / ``USD``; Gemini to ``US`` or ``JP`` with ``USD``; a GPT offer may name any
+    ``payment_country`` + ``payment_currency`` pair."""
     if offer.kind != "direct":
         return None
     p = offer.params
@@ -129,6 +137,13 @@ def direct_spec(offer: OfferSpec) -> DirectSpec | None:
         if country not in (None, "US") or currency not in (None, "USD"):
             return None
         return DirectSpec(product, plan, card, "US", "USD", mode, switch)
+    if product == "gemini":
+        # US is the vendor default; pin it anyway so the region is checked against the vendor's own
+        # ``payment_regions`` instead of being assumed, and never leave the currency to chance.
+        country = "US" if country is None else country
+        if country not in GEMINI_COUNTRIES or currency not in (None, GEMINI_CURRENCY):
+            return None
+        return DirectSpec(product, plan, card, country, GEMINI_CURRENCY, mode, switch)
     if country is None and currency is None:
         return DirectSpec(product, plan, card, None, None, mode, switch)  # vendor default
     if (
@@ -153,7 +168,14 @@ def client_request_id(job_id: str, attempt: int = 0) -> str:
 
 
 def preflight_body(spec: DirectSpec, credential: str) -> dict[str, Any]:
-    body: dict[str, Any] = {"credential": {"mode": "session", "session": credential}}
+    # ``product`` is sent EXPLICITLY here too (vendor §6.18.3: the parameter is optional and
+    # defaults to ``gpt``). Without it the vendor checks a Google cookie or an ``sk-ant-`` key as
+    # if it were a ChatGPT session and reports the account as unusable. The preflight is read-only,
+    # so this never charged anything - it just made every non-GPT preflight meaningless.
+    body: dict[str, Any] = {
+        "product": spec.product,
+        "credential": {"mode": "session", "session": credential},
+    }
     if spec.country:
         body["payment_country"] = spec.country
         body["payment_currency"] = spec.currency
@@ -311,6 +333,8 @@ SESSION_REJECTED_CODES = frozenset(
         "GPT_SESSION_EXPIRED",
         "CLAUDE_SESSION_EXPIRED",
         "GROK_SESSION_EXPIRED",
+        # Gemini (vendor §6.18.0.2): the Google login state is no longer valid
+        "GEMINI_CREDENTIAL_INVALID",
     }
 )
 
@@ -345,6 +369,8 @@ def parse_preflight(data: Any, parse_time: Any) -> Preflight | None:
                 and not isinstance(exp, bool)
             ):
                 quotes[key] = (minor, cur.upper()[:3], exp)
+    for key, quote in _gemini_quotes(data.get("gemini_prices")).items():
+        quotes.setdefault(key, quote)  # a real ``quotes`` entry always wins
     return Preflight(
         token=token or None,
         account_mask=mask_email(data.get("email")),
@@ -358,6 +384,36 @@ def parse_preflight(data: Any, parse_time: Any) -> Preflight | None:
         recovery_required=data.get("subscription_recovery_required") is True,
         promotions=_promotions(data.get("promotions")),
     )
+
+
+def _gemini_quotes(raw: Any) -> dict[str, tuple[int, str, int]]:
+    """``gemini_prices[]`` of a Gemini preflight -> the same ``(minor, currency, exponent)`` shape
+    as ``quotes{}`` (vendor §6.18.0.2). Gemini prices this account per plan in the chosen region's
+    own currency instead of filling ``quotes``, and states the amount in micros (local money x
+    10**6), hence exponent 6. ``intro_amount_micros`` is what the FIRST period really costs and the
+    renewal is cancelled by the vendor, so it is the amount the cost bound must be checked against;
+    ``usd_approx_cents`` is display-only (vendor) and never used for a bound."""
+    out: dict[str, tuple[int, str, int]] = {}
+    for row in raw if isinstance(raw, list) else []:
+        if not isinstance(row, Mapping):
+            continue
+        plan, cur = row.get("plan"), row.get("currency")
+        if not isinstance(plan, str) or not _PLAN_RE.fullmatch(plan):
+            continue
+        if not isinstance(cur, str) or not _CURRENCY_RE.fullmatch(cur.upper()):
+            continue
+        micros = next(
+            (
+                v
+                for k in ("intro_amount_micros", "amount_micros")
+                if isinstance(v := row.get(k), int) and not isinstance(v, bool) and v >= 0
+            ),
+            None,
+        )
+        if micros is None:
+            continue
+        out[plan] = (micros, cur.upper(), 6)
+    return out
 
 
 def _promotions(raw: Any) -> tuple[str, ...]:
@@ -579,8 +635,11 @@ __all__ = [
     "DIRECT_PRODUCTS",
     "DONE",
     "FAILED",
+    "GEMINI_COUNTRIES",
+    "GEMINI_CURRENCY",
     "NOTHING_HELD_FEE",
     "NOT_CHARGED",
+    "REGIONAL_PRODUCTS",
     "USD_PRODUCTS",
     "DirectSpec",
     "Preflight",
