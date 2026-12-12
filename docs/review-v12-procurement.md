@@ -157,7 +157,7 @@ token-bucket 60/min; timeouts 10 s connect / 40 s read (server holds idempotent 
 |---|---|---|
 | `upstream_cdk` | `GET /gpt-direct/plans` (cached 60 s) → `POST /gpt-direct/cdks` `{plan, count:1, funding_confirmed:true, payment_country}` | one job per order unit; `OK` returns `issued[].code`; void = `POST /gpt-direct/cdks/{id}/disable` (only `unused`; fee not refunded; `409 CDK_DISABLE_REJECTED` = already used → cannot void) |
 | `upstream_vcc` | `GET /products` → `POST /cards/open` → (optional step 2) `POST /cards/recharge` → `GET /cards/{id}` for PAN/expiry/CVV | two steps = two keys (`:open`, `:recharge`); void = `POST /cards/refund` then `DELETE /cards/{id}` (both may be 202 → `void_pending`, poll card list) |
-| `upstream_direct` | preflight → `POST /gpt-direct/orders` (202 → `accepted_pending`) → `GET /gpt-direct/orders/{id}` | `product` is a closed enum `gpt|claude|grok|x`, sent explicitly, validated before the call; Claude/Grok plan = `registry[].key` without prefix + `payment_country='US'`, `payment_currency='USD'`; preflight token valid 10 min → re-preflight when `preflight_expires_at` passed or on `GPT_PRICE_UNCONFIRMED`; void = `POST /gpt-direct/orders/{id}/cancel` (409 = too late) |
+| `upstream_direct` | preflight → `POST /gpt-direct/orders` (202 → `accepted_pending`) → `GET /gpt-direct/orders/{id}` | `product` is a closed enum `gpt|claude|grok|gemini` (the vendor also lists `x`/`devin`/`nous`), sent explicitly on the ORDER and on the PREFLIGHT, validated before the call; Claude/Grok plan = `registry[].key` without prefix + `payment_country='US'`, `payment_currency='USD'`; preflight token valid 10 min → re-preflight when `preflight_expires_at` passed or on `GPT_PRICE_UNCONFIRMED`; void = `POST /gpt-direct/orders/{id}/cancel` (409 = too late) |
 
 Availability = registry entry exists **and** `purchasable === true` **and** `plans[key].enabled === true`
 (strict identity checks; a missing field is "unavailable").
@@ -802,7 +802,7 @@ An account session (a ChatGPT session text is about 37 KB) is a live credential 
 
 ### 18.2 Adapter (`suppliers/zovocard/direct.py` + `supplier.py`)
 
-* **Enum lock.** `params.product` is REQUIRED and one of `gpt|claude|grok` (the three literals the vendor
+* **Enum lock.** `params.product` is REQUIRED and one of `gpt|claude|grok|gemini` (the four literals the vendor
   documents; the §5 table's `x` is not an order product in the vendor docs and is not accepted). The vendor
   silently turns an unknown `product` into `gpt` and charges it, so anything else is refused server side: by
   `direct_spec()` before every call, and by the console (`bad_params` / schema 422). `plan` is the registry key
@@ -887,7 +887,7 @@ Console (admin, staff):
 | Route | Change |
 |---|---|
 | `POST /admin/products`, `PATCH .../{id}` | `delivery_mode` accepts `upstream_direct` (separator `----` forced) |
-| `POST /admin/procurement/sources`, `PATCH .../{id}` | direct `params`: `product` (REQUIRED, `gpt|claude|grok`), `plan`, `card_id` (int), optional `payment_country` + `payment_currency` (GPT only). Errors `bad_params`, `mixed_products`, `cost_required` |
+| `POST /admin/procurement/sources`, `PATCH .../{id}` | direct `params`: `product` (REQUIRED, `gpt|claude|grok|gemini`), `plan`, `card_id` (int), optional `payment_country` + `payment_currency` (GPT: any pair; Gemini: `US`/`JP` with `USD`; Claude/Grok: `US`/`USD`). Errors `bad_params`, `mixed_products`, `cost_required` |
 | `GET /admin/procurement/jobs`, `/{id}` | `kind = "direct"`; new fields `account_mask` (masked e-mail), `plan` (`product/plan`), `preflight_expires_at`; `upstream_ref` = vendor order id; never the session. Error codes: `credential_missing`, `credential_unreadable`, `credential_mismatch`, `credential_<reason>`, `plan_already_active`, `quote_error`, `order_declined`, `order_failed_precharge`, `order_cancelled`, `order_not_found`, `order_mismatch`, `plan_mismatch`, `malformed_order`, `malformed_preflight`, `pending_too_long`, `void_failed`, `refunded_after_success` |
 | `.../retry`, `/requery`, `/fail`, `/void`, `/switch` | unchanged semantics. `retry` of a held order whose session is gone needs the buyer's `direct-session` first |
 | `POST /admin/procurement/jobs/{id}/fulfil` | direct job: ADMIN only (403 otherwise), NO `code` (422 `direct_no_code`), `reason` of 12+ characters REQUIRED (422 `reason_required`); marks the job done after the subscription was done by hand at the supplier; seals the delivery text; critical audit `procurement.direct_manual_fulfil` (who, why, order, supplier reference) |

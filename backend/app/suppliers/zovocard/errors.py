@@ -90,7 +90,7 @@ TABLE: dict[tuple[int | None, str | None], Rule] = {
     # ---- A.3 card operations
     (None, "amount_below_min"): _FATAL,
     (None, "DELETE_DISABLED"): _FATAL,
-    # ---- A.4 direct top-up (GPT / Claude / Grok)
+    # ---- A.4 direct top-up (GPT / Claude / Grok / Gemini)
     (None, "ACCOUNT_UNAVAILABLE"): _STOP,
     (None, "GPT_DIRECT_ACCESS_DENIED"): _STOP,
     (None, "GPT_DIRECT_UNAVAILABLE"): _UNAV,
@@ -113,6 +113,10 @@ TABLE: dict[tuple[int | None, str | None], Rule] = {
     (None, "GPT_RENEW_SUBSCRIPTION_EXPIRED"): _FATAL,
     # preflight throttled (60/min/user): back off, re-preflight, resubmit under the SAME key
     (None, "GPT_PREFLIGHT_RATE_LIMITED"): _RETRY,
+    # vendor §6.18.0.2: the Gemini credential check itself is down. The preflight is read-only and
+    # nothing was sent, so the job waits for it instead of ordering unchecked - an order whose
+    # price was never bounded is the one thing that must not happen unattended.
+    (None, "GEMINI_PREFLIGHT_UNAVAILABLE"): _UNAV,
     # ---- A.5 CDK
     # no card can pay the order now (review-v12 §21.3): refused before any order exists
     **{(None, code): _UNAV for code in sorted(CARD_WAIT_CODES)},

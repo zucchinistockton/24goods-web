@@ -194,6 +194,35 @@ def plans_fixture(product: str, scenarios: bool = False, full: bool = False) -> 
             _reg("super_monthly", "grok", "grok_super_monthly", "USD", 5000),
         ]
         regions = [{"country": "US", "currency": "USD"}, {"country": "HK", "currency": "USD"}]
+    elif product == "gemini":
+        # vendor §6.18.0.2: US / JP only, registry priced in USD, local prices per region under
+        # ``payment_regions[].gemini_plans`` (``amount_micros`` = local money x 10**6)
+        plans = {
+            "gemini_ai_plus_monthly": _plan("gemini_ai_plus_monthly", "AI Plus", "USD", 499),
+            "gemini_ai_pro_monthly": _plan("gemini_ai_pro_monthly", "AI Pro", "USD", 1999),
+        }
+        registry = [
+            _reg("ai_plus_monthly", "gemini", "gemini_ai_plus_monthly", "USD", 499),
+            _reg("ai_pro_monthly", "gemini", "gemini_ai_pro_monthly", "USD", 1999),
+        ]
+        regions = [
+            {
+                "country": "US",
+                "currency": "USD",
+                "gemini_plans": {
+                    "ai_plus_monthly": {"amount_micros": 4990000, "currency": "USD"},
+                    "ai_pro_monthly": {"amount_micros": 19990000, "currency": "USD"},
+                },
+            },
+            {
+                "country": "JP",
+                "currency": "JPY",
+                "gemini_plans": {
+                    "ai_plus_monthly": {"amount_micros": 725000000, "currency": "JPY"},
+                    "ai_pro_monthly": {"amount_micros": 2900000000, "currency": "JPY"},
+                },
+            },
+        ]
     else:
         plans = {
             "go": _plan("go", "Go", "PHP", 30000),
@@ -237,6 +266,19 @@ def plans_fixture(product: str, scenarios: bool = False, full: bool = False) -> 
         "payment_regions": regions,
         "cdk_creation_promo": {"active": False, "until": 0},
     }
+
+
+def _gemini_prices(country: str) -> list[dict[str, Any]]:
+    """``gemini_prices[]`` of a Gemini preflight for ``country``: the region's own local prices
+    (vendor §6.18.0.2). Unknown country -> empty, which is how the adapter sees "not priced"."""
+    for region in plans_fixture("gemini")["payment_regions"]:
+        if region["country"] != country:
+            continue
+        return [
+            {"plan": plan, "period": "monthly", **row}
+            for plan, row in region["gemini_plans"].items()
+        ]
+    return []
 
 
 def products_fixture() -> list[dict[str, Any]]:
@@ -651,10 +693,13 @@ def create_mock_zovocard(state: MockZovo | None = None) -> Starlette:
             mock.direct_expire_next -= 1
             expires = time.monotonic() - 1.0  # a stale token: the order refuses it
         mock.direct_tokens[token] = expires
-        country = body.get("payment_country") or "PH"
+        product = str(body.get("product") or "gpt")
+        if product not in ("gpt", "claude", "grok", "gemini"):
+            product = "gpt"  # pitfall 1 again: an unknown product is read as GPT
+        country = body.get("payment_country") or ("US" if product == "gemini" else "PH")
         currency = body.get("payment_currency") or ("USD" if country == "US" else "PHP")
         quotes: dict[str, Any] = {}
-        for prod in ("gpt", "claude", "grok"):
+        for prod in ("gpt", "claude", "grok", "gemini"):
             for row in plans_fixture(prod, mock.scenarios, mock.catalog_full)["registry"]:
                 if row["key"].endswith("_half") and not mock.direct_half_eligible:
                     continue
@@ -695,7 +740,12 @@ def create_mock_zovocard(state: MockZovo | None = None) -> Starlette:
                     ).isoformat(),
                     "payment_country": country,
                     "payment_currency": currency,
-                    "quotes": None if mock.direct_quotes_null else quotes,
+                    # vendor §6.18.0.2: a Gemini preflight prices the account under
+                    # ``gemini_prices[]`` (local money, micros) and leaves ``quotes`` empty
+                    **({"gemini_prices": _gemini_prices(country)} if product == "gemini" else {}),
+                    "quotes": None
+                    if mock.direct_quotes_null
+                    else ({} if product == "gemini" else quotes),
                     "blocking_reason": "",
                     "can_purchase_at": None,
                     "subscription_has_active": False,
@@ -750,7 +800,7 @@ def create_mock_zovocard(state: MockZovo | None = None) -> Starlette:
                              "client_request_id": rid}, msg="accepted"), status_code=202,
                 )  # fmt: skip
         product = body.get("product")
-        if product not in ("gpt", "claude", "grok"):
+        if product not in ("gpt", "claude", "grok", "gemini"):
             product = "gpt"  # vendor pitfall 1: an unknown product is silently a GPT order
         plan = body.get("plan")
         reg = {
@@ -896,7 +946,7 @@ def create_mock_zovocard(state: MockZovo | None = None) -> Starlette:
             return JSONResponse(_env(0, {"reset": len(ids) if isinstance(ids, list) else 0}))
         if path == "/gpt-direct/card-rules" and request.method == "PUT":
             prod = body.get("product")
-            if prod not in ("gpt", "claude", "grok"):
+            if prod not in ("gpt", "claude", "grok", "gemini"):
                 return JSONResponse({"code": 400, "error_code": "INVALID_REQUEST"}, 400)
             mock.card_rules[prod] = {**body, "is_default": False}
             return JSONResponse(_env(0, mock.card_rules[prod]))
@@ -1111,7 +1161,7 @@ def create_mock_zovocard(state: MockZovo | None = None) -> Starlette:
                      "auto_switch_on_fail": True, "max_auto_switches": 2,
                      "strict_select": False, "select_priority": []}
                 )
-                for p in ("gpt", "claude", "grok")
+                for p in ("gpt", "claude", "grok", "gemini")
             }  # fmt: skip
             if prod in rules:
                 return JSONResponse(_env(0, rules[prod]))
@@ -1167,7 +1217,7 @@ def create_mock_zovocard(state: MockZovo | None = None) -> Starlette:
             )
         if path == "/gpt-direct/plans":
             product = request.query_params.get("product", "gpt")
-            if product not in ("gpt", "claude", "grok"):
+            if product not in ("gpt", "claude", "grok", "gemini"):
                 return JSONResponse(
                     {"code": 400, "error_code": "INVALID_REQUEST", "msg": "unknown product"},
                     status_code=400,

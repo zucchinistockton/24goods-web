@@ -6,7 +6,12 @@
  * early that the paste is complete and which account it belongs to.
  */
 
-export type SessionProblem = 'incomplete' | 'access_token_only' | 'missing_token' | 'expired'
+export type SessionProblem =
+  | 'incomplete'
+  | 'access_token_only'
+  | 'missing_token'
+  | 'expired'
+  | 'missing_google_cookie'
 
 export interface SessionSummary {
   /** size of the pasted text in bytes (UTF-8) */
@@ -51,11 +56,57 @@ function jwtExpiry(token: string): number | null {
   }
 }
 
+/**
+ * Google cookie names that make an export usable (vendor §6.18.0.2); the same list the server
+ * checks, so a paste that would be refused at checkout is caught before the buyer pays.
+ */
+const GOOGLE_COOKIE_NAMES = ['SID', 'SAPISID', 'APISID', '__Secure-1PSID', '__Secure-3PSID', '__Secure-1PAPISID']
+
+/** Gemini (`kind === 'gemini'`): a Google cookie export, a raw Cookie string, or `email----password`. */
+function summariseGemini(text: string, out: SessionSummary): SessionSummary {
+  if (text.startsWith('{') || text.startsWith('[')) {
+    let data: unknown = null
+    try {
+      data = JSON.parse(text)
+    } catch {
+      out.problem = 'incomplete' // usually cut off while copying out of the extension
+      return out
+    }
+    const map = obj(data)
+    if (map && (typeof map.email === 'string' || typeof map.password === 'string')) {
+      out.account = maskEmail(map.email)
+      if (!out.account || !str(map, 'password')) out.problem = 'missing_token'
+      return out
+    }
+    const rows: unknown[] | null = Array.isArray(data)
+      ? data
+      : map && Array.isArray(map.cookies)
+        ? (map.cookies as unknown[])
+        : null
+    if (!rows || rows.length === 0) {
+      out.problem = 'incomplete'
+      return out
+    }
+    const names = new Set(rows.map((r) => str(obj(r), 'name')).filter((n): n is string => !!n))
+    if (!GOOGLE_COOKIE_NAMES.some((n) => names.has(n))) out.problem = 'missing_google_cookie'
+    return out
+  }
+  if (text.startsWith('1//')) return out // the legacy Google refresh token
+  if (text.includes('----')) {
+    out.account = maskEmail(text.slice(0, text.indexOf('----')).trim())
+    if (!out.account) out.problem = 'incomplete'
+    return out
+  }
+  if (!text.includes('__Secure-1PSID=') && !text.includes('SAPISID=')) out.problem = 'missing_google_cookie'
+  return out
+}
+
 /** ChatGPT (`kind === 'gpt'`): the `chatgpt.com/api/auth/session` document. Other kinds: size only. */
 export function summariseSession(raw: string, kind: string | null, now: number = Date.now()): SessionSummary {
   const text = raw.trim()
   const bytes = new TextEncoder().encode(text).length
   const out: SessionSummary = { bytes, account: null, plan: null, validUntil: null, problem: null }
+  if (kind === 'gemini') return summariseGemini(text, out)
   if (kind !== 'gpt') return out
   const start = text.indexOf('{')
   if (start < 0) {

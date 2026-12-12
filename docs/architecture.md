@@ -1308,3 +1308,52 @@ binary we cannot inspect semantically, so trust rests on *who* uploaded it plus 
 lets agents or resellers manage downloads, or accepts a buyer-supplied file here, this ADR is the thing that has
 to be reopened. A CRX is accepted as its own type rather than being silently renamed to `.zip`, because Chrome
 refuses a mislabelled one.
+
+### ADR-071: Gemini joins the direct engine as a region-priced product, and its preflight price is the only bound (owner 2026-12-12)
+
+**Context.** The owner asked that the Gemini listing "work the same way as GPT — direct purchase with automatic
+delivery", with Japan or the United States selectable as the billing region, and set shop prices for four plans
+(AI Plus 65, AI Pro 140, AI Ultra 20TB 688, AI Ultra 30TB 1399 CNY). ZovoCard §6.18.0.2 differs from GPT in
+four ways that each touch money: the credential is a Google **cookie export** (or an account login) instead of
+a session document; the payment region is **US or JP only** and both bill to a US address; the order is always
+booked in **USD** and a `payment_currency` we send is *ignored*; and the preflight is read-only and issues **no
+preflight token**, reporting the account's own prices under `gemini_prices[]` (local money, micros) rather than
+filling `quotes{}`.
+
+**Decision.** The ENUM LOCK stops being copied. It becomes one `Literal` in `direct_credential` plus the tuple
+derived from it with `get_args`, used as the request type on every admin and internal surface and re-exported
+by the adapter and the card pool — five hand-maintained copies of `("gpt", "claude", "grok")` were exactly the
+shape of bug the lock exists to prevent (a product added to one list and forgotten in another is a silently
+charged `gpt` order). The cost model keeps its own tuple, because it must stay free of supplier imports, and a
+test asserts it against the source. `direct_spec` pins the region to `US`/`JP` and the currency to `USD` — the
+region is pinned even when it is the vendor's own default, so `region_offered` checks it against the vendor's
+live `payment_regions` instead of assuming it. `gemini_prices[]` is parsed into the same
+`(minor, currency, exponent)` shape as `quotes{}` with exponent 6, which lets the existing cost-bound check
+(including its FX conversion for a non-USD quote) work unchanged; an `intro_amount_micros` wins over the list
+amount, because the vendor cancels the renewal itself and the first period *is* the purchase. A price that
+cannot be read is dropped rather than guessed, so the order is refused as `quote_missing` before any charge.
+
+The preflight now sends `product` **explicitly** on every product. §6.18.3 makes the parameter optional with a
+default of `gpt`, so until now every non-GPT preflight asked the vendor to validate the credential as a ChatGPT
+session. That path was read-only and never charged anything, but it made the answer meaningless — and it is
+what the GPT-only `quotes` fallbacks were papering over. (What is *not* changed here: §6.18.3 also takes a
+`plan`, which the vendor says is needed to judge `plus_half` eligibility. That is a live GPT money path and a
+plausible explanation of ADR-068's missing half-price quote, so it is recorded as a follow-up rather than
+altered in the same change.)
+
+Funding keeps using the registry's USD catalogue price plus the vendor's 5 % balance buffer for **both**
+regions. The figure is only "what the card must hold", and the US price plus buffer covers the JP charge of
+every plan (JP is dearer only for `ai_ultra_monthly`, by about 2 %), so one conservative number is better than
+a second price source that could under-fund an order.
+
+**Consequences.** A Gemini order follows the GPT path end to end — sealed credential, account pre-check,
+funding, one POST under the job key, failover to the standby source on a clean pre-charge refusal. The buyer's
+instructions differ (install the cookie extension, export google.com's cookies), so the checkout sheet and the
+paste summary branch on the product and check the same six cookie names the server does. `raw_card` and
+`payment_proxy` are not supported by the vendor for Gemini and are not offered. `GEMINI_CREDENTIAL_INVALID` is
+classified with the other rejected-session codes (the buyer re-pastes), and `GEMINI_PREFLIGHT_UNAVAILABLE` is
+`UNAVAILABLE`: when the credential check is down the job waits, because an order whose price was never bounded
+is the one thing that must not happen unattended. The residual risk is the margin, not the mechanism — at the
+owner's prices AI Pro and Ultra 30TB clear only single-digit percent, and AI Pro is a *loss* on the US route,
+so the JP offer is priority 100 for Plus / Pro / Ultra 20TB and US for Ultra 30TB, and the floor price leaves
+no discount room.

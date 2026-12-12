@@ -37,6 +37,8 @@ from app.models import (
 )
 from app.modules.admin.suppliers import platform_admin
 from app.modules.catalog import regions as rg
+from app.suppliers.direct_credential import DirectProduct
+from app.suppliers.zovocard.direct import GEMINI_CURRENCY
 
 router = APIRouter(prefix="/admin/procurement", tags=["admin"])
 
@@ -129,7 +131,7 @@ async def regions(
     admin: User = Depends(platform_admin),
     db: AsyncSession = Depends(get_db),
     res: Resources = Depends(get_res),
-    product: Literal["gpt", "claude", "grok"] = Query("gpt"),
+    product: DirectProduct = Query("gpt"),
 ) -> dict:
     await enforce(res.redis, "procurement:regions", str(admin.id), 60, 600)
     allow = set(rg.settings_of(await _settings(db, admin.tenant_id))["region_allowlist"])
@@ -155,7 +157,7 @@ class GenerateIn(BaseModel):
     model_config = ConfigDict(extra="forbid")
     product_id: uuid.UUID
     supplier_id: uuid.UUID
-    vendor_product: Literal["gpt", "claude", "grok"] = "gpt"
+    vendor_product: DirectProduct = "gpt"
     plans: list[str] = Field(min_length=1, max_length=12)
     regions: list[str] = Field(min_length=1, max_length=10)
     card_id: int | None = Field(None, ge=1, le=10**12)  # upstream_direct: the funding card
@@ -269,6 +271,12 @@ async def generate_variants(
                 params["payment_country"] = region
                 if kind == "direct":
                     params["payment_currency"] = currency_of[region]
+            elif body.vendor_product == "gemini":
+                # vendor §6.18.0.2: the region decides where the card is billed, but the order is
+                # always booked in USD - sending the region's own currency (JPY) would be ignored
+                # by the vendor and refused by ``direct_spec`` here
+                params["payment_country"] = region
+                params["payment_currency"] = GEMINI_CURRENCY
             if not _valid_params(kind, params):
                 raise Validation("These parameters cannot be sent to a supplier", code="bad_params")
             if n >= MAX_VARIANTS:

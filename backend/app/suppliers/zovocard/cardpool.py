@@ -18,9 +18,10 @@ import uuid
 from collections.abc import Mapping
 from typing import Any
 
+from app.suppliers.direct_credential import DIRECT_PRODUCTS
 from app.suppliers.zovocard.client import ZovoClient
 
-PRODUCTS = ("gpt", "claude", "grok")
+PRODUCTS = DIRECT_PRODUCTS  # the ENUM LOCK, one definition
 SELECT_MODES = ("default", "lowest_usage", "newest")  # [V] card-rules table
 MAX_PAGES = 5  # 500 cards at most per read
 PAGE_SIZE = 100

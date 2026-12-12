@@ -1051,7 +1051,7 @@ export interface CardOtpEvent extends CardOtp {
 }
 
 /** v12 M3: which account a direct product is applied to. */
-export type DirectProduct = 'gpt' | 'claude' | 'grok'
+export type DirectProduct = 'gpt' | 'claude' | 'grok' | 'gemini'
 /** `GET /orders/{ref}/direct`: what the buyer may see of a direct order (never the session). */
 export interface DirectOrderInfo {
   order_id: string

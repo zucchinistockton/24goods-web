@@ -34,7 +34,13 @@ def test_defaults_are_the_owner_schedule():
     assert s["card_open_fee"] == "1.5" and s["topup_fee_rate"] == "0.02"
     assert s["topup_fee_fixed"] == "0" and s["failed_free_count"] == 3
     assert s["failed_fee"] == "0.3" and s["auth_reversal_rate"] == "0.01"
-    assert s["service_fee_direct"] == {"gpt": "0.3", "grok": "0.15", "claude": "0"}
+    # Gemini: the vendor's registry reports ``service_fee_usd_minor: 0`` for every plan
+    assert s["service_fee_direct"] == {
+        "gpt": "0.3",
+        "grok": "0.15",
+        "claude": "0",
+        "gemini": "0",
+    }
     assert s["uses_per_card"] == {"standard": 3, "pro20x": 3}
     assert s["chargeback_tier1_rate"] == "0.15" and s["chargeback_tier1_min_tx"] == 100
     assert s["chargeback_tier2_rate"] == "0.3" and s["chargeback_tier2_deposit"] == "200"
@@ -56,7 +62,12 @@ def test_normalize_drops_junk_and_never_uses_float_syntax():
     )
     assert s["card_open_fee"] == "1.5" and s["topup_fee_rate"] == "0.02"
     assert s["failed_fee"] == "0.3" and s["failed_free_count"] == 3
-    assert s["service_fee_direct"] == {"gpt": "0.3", "grok": "0.5", "claude": "0"}
+    assert s["service_fee_direct"] == {
+        "gpt": "0.3",
+        "grok": "0.5",
+        "claude": "0",
+        "gemini": "0",
+    }
     assert s["uses_per_card"] == {"standard": 3, "pro20x": 20}
     assert list(s["fx"]) == ["EUR"] and s["targets"] == {"b": "0.2"}
 
@@ -260,7 +271,12 @@ async def test_settings_defaults_update_audit_and_validation(env):
     assert r.status_code == 200, r.text
     s = r.json()["settings"]
     assert s["card_open_fee"] == "2" and s["target_margin"] == "0.25"
-    assert s["service_fee_direct"] == {"gpt": "0.3", "grok": "0.15", "claude": "0.1"}
+    assert s["service_fee_direct"] == {
+        "gpt": "0.3",
+        "grok": "0.15",
+        "claude": "0.1",
+        "gemini": "0",
+    }
     assert s["uses_per_card"] == {"standard": 3, "pro20x": 5}
     assert (await admin.get(f"{PRICING}/settings")).json()["settings"] == s  # persisted
     (row,) = await _audit(env, "pricing.settings_updated")

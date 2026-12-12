@@ -42,6 +42,7 @@ from app.suppliers.base import (
     dec,
     job_idempotency_key,
 )
+from app.suppliers.direct_credential import DIRECT_PRODUCTS as _DIRECT_PRODUCTS
 from app.suppliers.direct_credential import CredentialError, mask_email, validate_credential
 from app.suppliers.zovocard import direct as dr
 from app.suppliers.zovocard import funding as fd
@@ -50,7 +51,9 @@ from app.suppliers.zovocard.webhook import mask_pan, parse_webhook
 
 log = logging.getLogger("app.suppliers.zovocard")
 
-DIRECT_PRODUCTS = ("gpt", "claude", "grok")  # products with a plans catalogue (``x`` has none)
+# products with a plans catalogue (the vendor's ``x`` has none, and we do not sell it): the ENUM
+# LOCK itself, re-exported so callers of this module keep working
+DIRECT_PRODUCTS = _DIRECT_PRODUCTS
 PLANS_TTL_S = 60.0
 # ``GET /fx/rates`` (daily reference rates; the vendor asks callers to cache 10-60 min)
 FX_TTL_S = 1800.0
@@ -837,7 +840,14 @@ class ZovoCardSupplier:
         """Wallet cost of one direct order, in USD or ``None`` (the offer's configured cost then
         applies). Claude / Grok are constant USD prices: the registry's ``checkout_amount_minor``
         plus the service fee (plus the plan's balance buffer when it names one). A GPT plan uses
-        the plan formula of ``redemption_cost`` (USD plans only)."""
+        the plan formula of ``redemption_cost`` (USD plans only).
+
+        Gemini goes through the same registry branch, whose ``checkout_amount_minor`` is the US
+        catalogue price in USD for BOTH regions. That is deliberate: the figure is only what the
+        funding card must hold, and the US price plus the 5 % balance buffer covers the JP charge of
+        every Gemini plan (JP is dearer only for ``ai_ultra_monthly``, by about 2 %). The per-region
+        price the buyer's account is really charged comes from the preflight (``gemini_prices``) and
+        is what :meth:`_quote_problem` bounds."""
         spec = dr.direct_spec(offer)
         if spec is None:
             return None
@@ -871,7 +881,7 @@ class ZovoCardSupplier:
             return Availability(False, exc.reason, checked_at=now)
         if not is_purchasable(catalog, spec.plan):
             return Availability(False, "not_purchasable", checked_at=now)
-        if spec.product == "gpt" and not region_offered(catalog, spec.country):
+        if spec.product in dr.REGIONAL_PRODUCTS and not region_offered(catalog, spec.country):
             return Availability(False, "region_not_offered", checked_at=now)
         try:
             cost = await self._direct_cost(offer)

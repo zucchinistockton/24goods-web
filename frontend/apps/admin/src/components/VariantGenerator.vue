@@ -8,7 +8,7 @@ import { computed, reactive, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import type { DeliveryMode } from '@24goods/shared'
 import { client } from '../api'
-import { createRegionsApi, type VendorRegion } from '../api-procurement'
+import { createRegionsApi, DIRECT_VENDOR_PRODUCTS, type DirectVendorProduct, type VendorRegion } from '../api-procurement'
 import { createSuppliersApi, type AdminSupplier } from '../api-suppliers'
 import { toastError, toastOk } from '../ui'
 
@@ -26,7 +26,7 @@ const regionsOk = ref(true)
 const note = ref('')
 const form = reactive({
   supplier_id: '',
-  vendor_product: 'gpt' as 'gpt' | 'claude' | 'grok',
+  vendor_product: 'gpt' as DirectVendorProduct,
   plans: [] as string[],
   regions: [] as string[],
   card_id: null as number | null,
@@ -108,9 +108,8 @@ async function run() {
       </el-form-item>
       <el-form-item :label="t('regions.gen.vendorProduct')">
         <el-select v-model="form.vendor_product" style="width: 160px">
-          <el-option value="gpt" label="gpt" />
-          <el-option v-if="isDirect" value="claude" label="claude" />
-          <el-option v-if="isDirect" value="grok" label="grok" />
+          <!-- CDK codes exist for ChatGPT only; every other product is direct-top-up only -->
+          <el-option v-for="p in DIRECT_VENDOR_PRODUCTS" v-show="isDirect || p === 'gpt'" :key="p" :value="p" :label="p" />
         </el-select>
       </el-form-item>
       <el-form-item :label="t('regions.gen.plans')" required>

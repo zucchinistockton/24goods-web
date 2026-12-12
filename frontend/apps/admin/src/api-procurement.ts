@@ -2,6 +2,14 @@
 import { seg, type ApiClient, type Paginated } from '@24goods/shared'
 import type { SupplierEnv } from './api-suppliers'
 
+/**
+ * The vendor's direct-top-up products (backend ENUM LOCK, `app/suppliers/direct_credential.py`).
+ * One list for the whole console: a product missing from one of several copies is what makes the
+ * server refuse a request the UI happily offered.
+ */
+export const DIRECT_VENDOR_PRODUCTS = ['gpt', 'claude', 'grok', 'gemini'] as const
+export type DirectVendorProduct = (typeof DIRECT_VENDOR_PRODUCTS)[number]
+
 export type Routing = 'priority' | 'round_robin'
 export type JobAction = 'requery' | 'retry' | 'switch' | 'fulfil' | 'fail' | 'void'
 
@@ -284,7 +292,7 @@ export interface PricingSettings {
   markup_on_price: number
   /** 0 = plain rounding; 1-9 = suggested prices round UP to a whole price ending in this digit */
   price_ending: number
-  service_fee_direct: Record<'gpt' | 'grok' | 'claude', string>
+  service_fee_direct: Record<DirectVendorProduct, string>
   uses_per_card: Record<'standard' | 'pro20x', number>
   fx: Record<string, { per_usd: string; updated_at: string; updated_by: string }>
   fx_bands: Record<string, { min: string; max: string }>
@@ -434,7 +442,7 @@ export interface HalfDiagnosis {
 export interface GenerateInput {
   product_id: string
   supplier_id: string
-  vendor_product: 'gpt' | 'claude' | 'grok'
+  vendor_product: DirectVendorProduct
   plans: string[]
   regions: string[]
   card_id?: number
@@ -453,7 +461,7 @@ export function createRegionsApi(c: ApiClient) {
   return {
     options: () => c.get<ProcOptions>(`${base}/options`),
     saveOptions: (b: { region_allowlist?: string[]; half_price_check?: HalfMethod }) => c.put<ProcOptions>(`${base}/options`, b),
-    regions: (product: 'gpt' | 'claude' | 'grok') => c.get<{ available: boolean; regions: VendorRegion[] }>(`${base}/regions`, { product }),
+    regions: (product: DirectVendorProduct) => c.get<{ available: boolean; regions: VendorRegion[] }>(`${base}/regions`, { product }),
     generate: (b: GenerateInput) => c.post<GenerateResult>(`${base}/generate-variants`, b),
     checks: (status: ManualCheck['status'] | 'all' = 'manual_pending') => c.get<{ items: ManualCheck[] }>(`${base}/half-checks`, { status }),
     decide: (id: string, approve: boolean) => c.post<{ id: string; status: string }>(`${base}/half-checks/${seg(id)}/decision`, { approve }),
@@ -465,7 +473,7 @@ export function createRegionsApi(c: ApiClient) {
 // ------------------------------------------------------------------ card pool (issue #29 part 2)
 // Response shapes marked [I] are inferred from the vendor docs (review-v12 §21.8) and parsed
 // defensively by the server; a field the vendor does not send is null here.
-export type CardProduct = 'gpt' | 'claude' | 'grok'
+export type CardProduct = DirectVendorProduct
 export interface CardSupplier {
   id: string
   code: string

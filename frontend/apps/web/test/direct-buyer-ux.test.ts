@@ -81,4 +81,34 @@ describe('session paste summary', () => {
     const s = summariseSession('sk-ant-' + 'a'.repeat(80), 'claude', NOW)
     expect(s).toMatchObject({ problem: null, account: null, plan: null })
   })
+
+  // Gemini (vendor §6.18.0.2): the buyer exports Google's cookies with a browser extension, so the
+  // paste is checked against the same cookie list the server uses - a useless export has to be
+  // caught here, before the buyer pays, not by a refusal at checkout.
+  describe('gemini', () => {
+    const cookies = (...names: string[]) =>
+      JSON.stringify({ cookies: names.map((name) => ({ name, value: 'v'.repeat(40) })) })
+
+    it('accepts a cookie export that carries a Google sign-in', () => {
+      expect(summariseSession(cookies('NID', '__Secure-1PSID'), 'gemini', NOW)).toMatchObject({
+        problem: null,
+        account: null,
+      })
+      expect(summariseSession(JSON.stringify([{ name: 'SAPISID', value: 'x' }]), 'gemini', NOW).problem).toBeNull()
+      expect(summariseSession('__Secure-1PSID=abc; NID=def', 'gemini', NOW).problem).toBeNull()
+      expect(summariseSession('1//' + '0'.repeat(40), 'gemini', NOW).problem).toBeNull()
+    })
+    it('names the account only when the buyer gave a login', () => {
+      const s = summariseSession('buyer@gmail.com----secret-pw', 'gemini', NOW)
+      expect(s.account).toBe('b***@gmail.com')
+      expect(summariseSession('{"email":"buyer@gmail.com","password":"pw"}', 'gemini', NOW).account).toBe('b***@gmail.com')
+    })
+    it('flags an export with no Google session cookie, and a cut-off paste', () => {
+      expect(summariseSession(cookies('NID', 'OTZ'), 'gemini', NOW).problem).toBe('missing_google_cookie')
+      expect(summariseSession('Cookie: NID=abc', 'gemini', NOW).problem).toBe('missing_google_cookie')
+      expect(summariseSession('{"cookies":[{"name":"__Secure-1PSID"', 'gemini', NOW).problem).toBe('incomplete')
+      expect(summariseSession('{"cookies":[]}', 'gemini', NOW).problem).toBe('incomplete')
+      expect(summariseSession('{"email":"buyer@gmail.com"}', 'gemini', NOW).problem).toBe('missing_token')
+    })
+  })
 })

@@ -83,6 +83,10 @@ EXPECTED: dict[tuple[int | None, str | None], tuple[Outcome, bool]] = {
     (None, "GPT_SESSION_EXPIRED"): (Outcome.FATAL, False),
     (None, "CLAUDE_SESSION_EXPIRED"): (Outcome.FATAL, False),
     (None, "GROK_SESSION_EXPIRED"): (Outcome.FATAL, False),
+    # Gemini (vendor §6.18.0.2): the Google login state is gone (buyer re-pastes), and the
+    # credential check being down means "wait", never "order unchecked"
+    (None, "GEMINI_CREDENTIAL_INVALID"): (Outcome.FATAL, False),
+    (None, "GEMINI_PREFLIGHT_UNAVAILABLE"): (Outcome.UNAVAILABLE, False),
     (None, "GPT_CREDIT_REQUIRES_SUBSCRIPTION"): (Outcome.FATAL, False),
     (None, "GPT_CREDIT_DISABLED"): (Outcome.UNAVAILABLE, False),
     (None, "GPT_RENEW_TARGET_NOT_PRO"): (Outcome.FATAL, False),

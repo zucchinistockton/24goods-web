@@ -4,7 +4,7 @@ import { useI18n } from 'vue-i18n'
 import { Download, Refresh } from '@element-plus/icons-vue'
 import { formatDateTime, isApiError } from '@24goods/shared'
 import { client } from '../api'
-import { createPricingApi, type ActualRow, type PricingSettings, type PricingSettingsPatch, type PricingSettingsView, type UnitRow } from '../api-procurement'
+import { createPricingApi, DIRECT_VENDOR_PRODUCTS, type ActualRow, type PricingSettings, type PricingSettingsPatch, type PricingSettingsView, type UnitRow } from '../api-procurement'
 import { usePaged } from '../composables/usePaged'
 import { confirmBox, toastError, toastOk } from '../ui'
 
@@ -27,7 +27,7 @@ const MONEY_KEYS = ['card_open_fee', 'topup_fee_fixed', 'failed_fee', 'chargebac
 const RATE_KEYS = ['topup_fee_rate', 'auth_reversal_rate', 'chargeback_tier1_rate', 'chargeback_tier2_rate', 'expected_failure_rate', 'target_margin', 'target_markup'] as const
 const INT_KEYS = ['failed_free_count', 'max_auto_switches', 'chargeback_tier1_min_tx', 'round_step_minor', 'markup_on_price', 'price_ending'] as const
 const INFO = new Set(['failed_free_count', 'auth_reversal_rate', 'chargeback_tier1_rate', 'chargeback_tier1_min_tx', 'chargeback_tier1_surcharge', 'chargeback_tier2_rate', 'chargeback_tier2_deposit'])
-const DIRECT = ['gpt', 'grok', 'claude'] as const
+const DIRECT = DIRECT_VENDOR_PRODUCTS
 const TIERS = ['standard', 'pro20x'] as const
 
 const loaded = ref<PricingSettings | null>(null)

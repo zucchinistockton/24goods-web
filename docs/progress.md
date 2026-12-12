@@ -6,6 +6,66 @@ Update this file in every PR. Phases are defined in [review-v2.md §8](review-v2
 
 **Hand-off 2026-11-18 (after PR #49; the owner's order #29 → #30 → #31 is done on the demo). START HERE.**
 
+- **2026-12-12 Gemini / Google One AI runs on the direct engine (`feat/gemini-direct`, ADR-071).**
+  The owner asked for the Gemini listing to work like the GPT ones — direct purchase, automatic
+  delivery, Japan or the United States as the billing region. Adding `gemini` meant touching the
+  vendor product enum, which turned out to exist in **five** hand-maintained copies
+  (`direct_credential`, the ZovoCard adapter, the card pool, the admin request models, the
+  procurement internal API) plus the cost model — exactly the bug the ENUM LOCK exists to prevent,
+  since a product missing from one copy is a silently charged `gpt` order. It is now ONE `Literal`
+  in `direct_credential` with the tuple derived from it, used as the request type everywhere and
+  re-exported; the cost model keeps its own copy (it must not import from `app.suppliers`) and a
+  test checks it against the source. What is new against the GPT path, from vendor §6.18.0.2 (read
+  on the dev box, `/root/unzip/zovocard-api-docs-zhcn/zovocard-direct.md`):
+  * **Credential** = a Google cookie export (`{"cookies": [...]}` or a bare array, carrying one of
+    `SID` / `SAPISID` / `APISID` / `__Secure-1PSID` / `__Secure-3PSID` / `__Secure-1PAPISID`), a raw
+    `Cookie:` string with `__Secure-1PSID=` or `SAPISID=`, an account login
+    `email----password[----TOTP]` (or `{"email", "password"}`), or the legacy `1//` refresh token.
+    Only the login forms name the account, so only they produce a mask. The vendor allows 256 KB;
+    we stay at the existing 64 KB, which is where the checkout schema and the sealed blob already
+    sat (a google.com-only export is a few KB).
+  * **Region** is `US` or `JP` only and the order is always booked in **USD** — the vendor ignores a
+    `payment_currency` on a Gemini order and charges the card in the region's own money. The region
+    is pinned even when it is the vendor's default, so `region_offered` checks it against the live
+    `payment_regions` instead of assuming it.
+  * **Preflight** is read-only and issues no token; it prices the account under `gemini_prices[]`
+    (local money in micros) instead of filling `quotes{}`. Parsed into the same
+    `(minor, currency, exponent)` shape with exponent 6, so the existing cost-bound check and its FX
+    conversion work unchanged. An `intro_amount_micros` wins over the list price (the vendor cancels
+    the renewal itself, so the first period is the whole purchase); an unreadable price is dropped,
+    which refuses the order as `quote_missing` before any charge rather than bounding it on a guess.
+  * `GEMINI_CREDENTIAL_INVALID` joins the rejected-session codes (the buyer re-pastes);
+    `GEMINI_PREFLIGHT_UNAVAILABLE` is `UNAVAILABLE`, so the job waits rather than ordering unchecked.
+  * Buyer side: the checkout sheet and the paste summary branch on the product, and the summary
+    checks the same six cookie names the server does, so a useless export is caught before payment.
+  **Found while doing it:** `preflight_body` never sent `product`, and §6.18.3 defaults it to `gpt`.
+  Every non-GPT preflight was therefore asking the vendor to validate the credential as a ChatGPT
+  session. Read-only, so nothing was ever charged by it, but the answer was meaningless — fixed by
+  sending `product` explicitly on every preflight. **Follow-up, deliberately not in this change:**
+  §6.18.3 also takes a `plan`, which the vendor says is needed to judge `plus_half` eligibility, and
+  that is a plausible explanation of ADR-068's missing half-price quote. It is a live GPT money path,
+  so it deserves its own change.
+  **Margins at the owner's prices and 1 USD = 6.68 CNY** (cost model: supplier price + 2 % top-up
+  fee + 0.05 × $0.30 expected-failure share; no card-open share on a direct order; `net@2.5 %` also
+  subtracts a 2.5 % payment-channel fee):
+  | plan | shop | route | supplier USD | gross | gross % | net | net % | net @2.5 % |
+  | --- | ---: | --- | ---: | ---: | ---: | ---: | ---: | ---: |
+  | AI Plus monthly | 65 | JP | 4.62 | 5.11 | 52.5 % | 5.00 | 51.4 % | 4.76 (48.9 %) |
+  | AI Plus monthly | 65 | US | 4.99 | 4.74 | 48.7 % | 4.63 | 47.5 % | 4.38 (45.0 %) |
+  | AI Pro monthly | 140 | JP | 18.47 | 2.49 | 11.9 % | 2.10 | 10.0 % | 1.58 (7.5 %) |
+  | AI Pro monthly | 140 | US | 19.99 | 0.97 | 4.6 % | 0.55 | 2.6 % | **0.03 (0.1 %)** |
+  | AI Ultra 20TB | 688 | JP | 92.36 | 10.63 | 10.3 % | 8.77 | 8.5 % | 6.20 (6.0 %) |
+  | AI Ultra 20TB | 688 | US | 99.99 | 3.00 | 2.9 % | 0.99 | 1.0 % | **-1.59 (-1.5 %)** |
+  | AI Ultra 30TB | 1399 | US | 199.99 | 9.44 | 4.5 % | 5.43 | 2.6 % | **0.19 (0.1 %)** |
+  | AI Ultra 30TB | 1399 | JP | 203.82 | 5.61 | 2.7 % | 1.52 | 0.7 % | **-3.72 (-1.8 %)** |
+  So JP is the cheaper route for Plus / Pro / Ultra 20TB and **US** for Ultra 30TB (¥725 / ¥2,900 /
+  ¥14,500 beat $4.99 / $19.99 / $99.99, but ¥32,000 ≈ $203.82 is dearer than $199.99). At one shop
+  price per plan the dearer region sells at or below break-even, so the **recommendation to the
+  owner** is either to price the dearer region's variant separately (US AI Pro ~155, US Ultra 20TB
+  ~768, JP Ultra 30TB ~1558 for an 8 % net margin) or to raise AI Pro and Ultra 30TB. Nothing is
+  published at a loss without the owner's word on this.
+
+
 - **2026-12-12 production backups are encrypted now (#164), after fixing two things in
   `deploy/backup.sh`.** The owner installed `age` 1.0.0 on c4 and supplied one age recipient, used
   — by their decision — for all three parts: `backup-recipients.txt`, `backup-vault-recipients.txt`
