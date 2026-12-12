@@ -6,6 +6,42 @@ Update this file in every PR. Phases are defined in [review-v2.md §8](review-v2
 
 **Hand-off 2026-11-18 (after PR #49; the owner's order #29 → #30 → #31 is done on the demo). START HERE.**
 
+- **2026-12-12 production backups are encrypted now (#164), after fixing two things in
+  `deploy/backup.sh`.** The owner installed `age` 1.0.0 on c4 and supplied one age recipient, used
+  — by their decision — for all three parts: `backup-recipients.txt`, `backup-vault-recipients.txt`
+  and `backup-cred-recipients.txt` (0600 on c4; `cred_private_keys.json` exists there, so without
+  the third file the script would have sealed the credential key to the vault recipients with a
+  warning). The private key is on the owner's Windows machine and exists on **neither** host, so
+  nothing in the infrastructure can read its own backups — which is the point, and the reason the
+  restore drill is theirs to run.
+  First run failed: `archive_volume` runs `tar` with `--cap-drop ALL`, and the uploads volume
+  belongs to the app's uid with mode 750, so even root could not traverse it
+  (`tar: can't change directory to '/data'`). The trap restarted the fenced writers correctly, so
+  the only cost was a ~38 s API pause. Fixed with the weakest capability that works,
+  `--cap-add DAC_READ_SEARCH` (read/traverse only, mount still `:ro`, no network, read-only rootfs,
+  no-new-privileges). **This mattered beyond the manual run:** `prod.sh backup` installs the script
+  before running it, so `/opt/kesiv/backup.sh` was already v2 and the 03:30 cron would have failed
+  every night; the installed copy now carries the fix.
+  Also added retention, because "keep every generation" is not survivable on a root filesystem at
+  90 %: prune only a generation that is COMPLETE **and** carries the `OFFSITE_VERIFIED` receipt
+  `prod.sh backup` writes after copying and checksumming the set to another host **and** is older
+  than `BACKUP_KEEP_DAYS` (14), never dropping below `BACKUP_KEEP_MIN` (3). Stale `.partial-*` /
+  `.cleanup-*` staging dirs older than a day are swept too.
+  First encrypted generation: `20261212T044032Z-d1bbd370` — `database.dump.age` 2.8 MB,
+  `uploads.tgz.age` 4.2 MB, `bepusdt.tgz.age` 865 KB, plus `config`, `vault-keys` and `cred-keys`;
+  every part a valid age v1 file with exactly one recipient stanza; `MANIFEST.sha256` verified on
+  c4 **and** again after the copy to `/root/kesiv-backups/`; `metadata.txt` records
+  `consistency=writers-fenced` and `schema=0049_downloads`. Whole run, fence included: 44 s.
+  **Still open on #164:** (1) the owner must do one restore drill with their private key —
+  `age -d -i <key> database.dump.age | head -c 5` must print `PGDMP` — because a backup nobody has
+  tested is a guess; (2) the 15 plaintext v1 generations stay on c4 and the dev box until that
+  drill passes, since they are currently the only sets anyone can actually read, and the v1
+  script's own 14-generation pruning is gone now that v2 replaced it; (3) one key for data, vault
+  and credentials is the owner's explicit trade-off — it is simple to hold, but whoever holds it
+  can open the database *and* the card-vault keys, so the two-recipient separation the script was
+  designed around is not in force; (4) c4 is at 90 % / 2.3 GB free with ~1.8 GB still reclaimable
+  from the `rollback-*` images.
+
 - **2026-12-12 `30085d2` deployed to production, demo on the same build, plugin live, Gemini published.**
   Production had been running the `abacb380` build, so this deploy moved four merges at once:
   ADR-069's buyer-safe captcha note, **#160** conversation pins, **#161** fallback contact channels
