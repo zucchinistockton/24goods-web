@@ -38,6 +38,12 @@ Update this file in every PR. Phases are defined in [review-v2.md §8](review-v2
     `GEMINI_PREFLIGHT_UNAVAILABLE` is `UNAVAILABLE`, so the job waits rather than ordering unchecked.
   * Buyer side: the checkout sheet and the paste summary branch on the product, and the summary
     checks the same six cookie names the server does, so a useless export is caught before payment.
+  **Found while doing it (2):** `source_matches_options` exempted every non-GPT product from the
+  region check, because Grok and Claude cost the same USD everywhere. Gemini's regions have
+  different prices, so the exemption would have allowed a source with no `payment_country` — the
+  vendor then charges the US price — on the JP variant: Ultra 20TB JP at 688 CNY against the US
+  cost of $99.99 is below cost. The exemption now keys on `REGIONAL_PRODUCTS` (`gpt`, `gemini`), so
+  the admin route refuses such a source at creation and the engine refuses it again before an order.
   **Found while doing it:** `preflight_body` never sent `product`, and §6.18.3 defaults it to `gpt`.
   Every non-GPT preflight was therefore asking the vendor to validate the credential as a ChatGPT
   session. Read-only, so nothing was ever charged by it, but the answer was meaningless — fixed by
@@ -45,25 +51,29 @@ Update this file in every PR. Phases are defined in [review-v2.md §8](review-v2
   §6.18.3 also takes a `plan`, which the vendor says is needed to judge `plus_half` eligibility, and
   that is a plausible explanation of ADR-068's missing half-price quote. It is a live GPT money path,
   so it deserves its own change.
-  **Margins at the owner's prices and 1 USD = 6.68 CNY** (cost model: supplier price + 2 % top-up
-  fee + 0.05 × $0.30 expected-failure share; no card-open share on a direct order; `net@2.5 %` also
-  subtracts a 2.5 % payment-channel fee):
-  | plan | shop | route | supplier USD | gross | gross % | net | net % | net @2.5 % |
+  **Margins at the published prices and 1 USD = 6.68 CNY.** Run through the live cost model with
+  production's own settings (supplier price + 2 % top-up fee + 0.05 × $0.30 expected-failure share,
+  no card-open share on a direct order, minus the configured 1.6 % `zpay_alipay` channel fee):
+  | plan | shop CNY | route | supplier USD | gross USD | gross % | net USD | net % | net CNY |
   | --- | ---: | --- | ---: | ---: | ---: | ---: | ---: | ---: |
-  | AI Plus monthly | 65 | JP | 4.62 | 5.11 | 52.5 % | 5.00 | 51.4 % | 4.76 (48.9 %) |
-  | AI Plus monthly | 65 | US | 4.99 | 4.74 | 48.7 % | 4.63 | 47.5 % | 4.38 (45.0 %) |
-  | AI Pro monthly | 140 | JP | 18.47 | 2.49 | 11.9 % | 2.10 | 10.0 % | 1.58 (7.5 %) |
-  | AI Pro monthly | 140 | US | 19.99 | 0.97 | 4.6 % | 0.55 | 2.6 % | **0.03 (0.1 %)** |
-  | AI Ultra 20TB | 688 | JP | 92.36 | 10.63 | 10.3 % | 8.77 | 8.5 % | 6.20 (6.0 %) |
-  | AI Ultra 20TB | 688 | US | 99.99 | 3.00 | 2.9 % | 0.99 | 1.0 % | **-1.59 (-1.5 %)** |
-  | AI Ultra 30TB | 1399 | US | 199.99 | 9.44 | 4.5 % | 5.43 | 2.6 % | **0.19 (0.1 %)** |
-  | AI Ultra 30TB | 1399 | JP | 203.82 | 5.61 | 2.7 % | 1.52 | 0.7 % | **-3.72 (-1.8 %)** |
-  So JP is the cheaper route for Plus / Pro / Ultra 20TB and **US** for Ultra 30TB (¥725 / ¥2,900 /
-  ¥14,500 beat $4.99 / $19.99 / $99.99, but ¥32,000 ≈ $203.82 is dearer than $199.99). At one shop
-  price per plan the dearer region sells at or below break-even, so the **recommendation to the
-  owner** is either to price the dearer region's variant separately (US AI Pro ~155, US Ultra 20TB
-  ~768, JP Ultra 30TB ~1558 for an 8 % net margin) or to raise AI Pro and Ultra 30TB. Nothing is
-  published at a loss without the owner's word on this.
+  | AI Plus monthly | 65 | JP | 4.62 | 5.11 | 52.5 % | 4.85 | 49.8 % | 32.38 |
+  | AI Plus monthly | 65 | US | 4.99 | 4.74 | 48.7 % | 4.47 | 45.9 % | 29.86 |
+  | AI Pro monthly | 140 | JP | 18.47 | 2.49 | 11.9 % | 1.77 | 8.4 % | 11.81 |
+  | AI Pro monthly | 158 | US | 19.99 | 3.66 | 15.5 % | 2.87 | 12.1 % | 19.17 |
+  | AI Ultra 20TB | 688 | JP | 92.36 | 10.63 | 10.3 % | 7.12 | 6.9 % | 47.59 |
+  | AI Ultra 20TB | 768 | US | 99.99 | 14.98 | 13.0 % | 11.13 | 9.7 % | 74.32 |
+  | AI Ultra 30TB | 1399 | US | 199.99 | 9.44 | 4.5 % | 2.08 | **1.0 %** | 13.86 |
+  | AI Ultra 30TB | 1558 | JP | 203.82 | 29.41 | 12.6 % | 21.59 | 9.3 % | 144.22 |
+  JP is the cheaper route for Plus / Pro / Ultra 20TB and **US** for Ultra 30TB (¥725 / ¥2,900 /
+  ¥14,500 beat $4.99 / $19.99 / $99.99, but ¥32,000 ≈ $203.82 is dearer than $199.99), so the
+  owner's number goes on the cheaper route of each plan and the dearer region gets its own variant
+  price — exactly how the ChatGPT listings are already priced. One shop price per plan would have
+  sold the dearer region at or below cost (Ultra 20TB US would have been **−1.59 USD** a sale).
+  **Still for the owner to decide: AI Ultra 30TB at 1399 nets 1.0 %, about ¥14 a sale.** Every other
+  row sits at or above the catalogue's own `target_markup` of 12 % on the supplier price, which for
+  this plan recommends **~1496 CNY** (US) / ~1525 (JP). At ¥14 of margin a single chargeback (tier-1
+  rate 15 %) wipes out dozens of sales, so the plan is published at the owner's price but flagged
+  here: one price edit in the console fixes it.
 
 
 - **2026-12-12 production backups are encrypted now (#164), after fixing two things in

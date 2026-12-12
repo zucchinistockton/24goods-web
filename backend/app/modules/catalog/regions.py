@@ -9,7 +9,7 @@ from __future__ import annotations
 
 from typing import Any
 
-from app.suppliers.zovocard.direct import is_half_plan
+from app.suppliers.zovocard.direct import REGIONAL_PRODUCTS, is_half_plan
 
 # owner decision 2026-11-17: the five ChatGPT regions of the vendor; Grok / Claude are USD only
 DEFAULT_ALLOWLIST: tuple[str, ...] = ("PH", "EG", "CL", "JP", "US")
@@ -53,8 +53,9 @@ def source_matches_options(params: dict[str, Any] | None, options: dict[str, str
 
     A source pinned to another plan or another payment country would sell a full-price plan for a
     half-price sale (payment audit 2026-11-17, finding 1-2). ``options is None`` (a plain variant)
-    pins nothing. A source without ``payment_country`` matches only a US region or a non-GPT
-    vendor product (Grok / Claude are USD only)."""
+    pins nothing. A source without ``payment_country`` buys in the vendor's default region, the
+    US, so for a region-priced product (GPT, Gemini) it matches the US region only; Grok and
+    Claude are USD everywhere and match any region."""
     if options is None:
         return True
     p = params or {}
@@ -63,7 +64,7 @@ def source_matches_options(params: dict[str, Any] | None, options: dict[str, str
     country = p.get("payment_country")
     if country is not None:
         return country == options["region"]
-    return p.get("product", "gpt") != "gpt" or options["region"] == "US"
+    return p.get("product", "gpt") not in REGIONAL_PRODUCTS or options["region"] == "US"
 
 
 def settings_of(ts: dict[str, Any] | None) -> dict[str, Any]:

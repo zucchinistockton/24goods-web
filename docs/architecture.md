@@ -1333,6 +1333,14 @@ live `payment_regions` instead of assuming it. `gemini_prices[]` is parsed into 
 amount, because the vendor cancels the renewal itself and the first period *is* the purchase. A price that
 cannot be read is dropped rather than guessed, so the order is refused as `quote_missing` before any charge.
 
+Being region-priced also puts Gemini on the right side of one existing guard. `source_matches_options` lets a
+source that names no `payment_country` sell any region as long as the product is not GPT, because Grok and
+Claude cost the same USD everywhere — the region is only a label for them. Gemini's regions have *different*
+prices, so that exemption would have let an offer with no country (the vendor then charges the US price) be
+attached to the JP variant: Ultra 20TB JP would sell at 688 CNY against the US cost of 99.99 USD, below cost.
+The exemption is now keyed on `REGIONAL_PRODUCTS` rather than on "not GPT", so the admin route refuses such a
+source when it is created and the engine refuses it again before an order.
+
 The preflight now sends `product` **explicitly** on every product. §6.18.3 makes the parameter optional with a
 default of `gpt`, so until now every non-GPT preflight asked the vendor to validate the credential as a ChatGPT
 session. That path was read-only and never charged anything, but it made the answer meaningless — and it is

@@ -228,3 +228,45 @@ def test_an_unreadable_price_is_dropped_not_guessed(row: dict[str, object]) -> N
     half-read price would be worse than none: it is what the cost bound is checked against."""
     pf = dr.parse_preflight({"gemini_prices": [row]}, lambda _v: None)
     assert pf is not None and pf.quotes == {}
+
+
+# ------------------------------------------------- a source may only sell the region it pays in
+
+
+@pytest.mark.parametrize(
+    ("product", "region", "matches"),
+    [
+        # Gemini is priced per region (JP ~ USD 18.47 vs US 19.99 for AI Pro), so a source that
+        # names no country - the vendor then charges in the US - must not sell the JP variant:
+        # at the JP price with the US cost, Ultra 20TB JP would sell below cost.
+        ("gemini", "US", True),
+        ("gemini", "JP", False),
+        # GPT: unchanged, the five-region product this rule was written for
+        ("gpt", "US", True),
+        ("gpt", "JP", False),
+        # Grok / Claude are USD everywhere: the region is a label, not a price
+        ("grok", "JP", True),
+        ("claude", "JP", True),
+    ],
+)
+def test_a_source_without_a_country_only_sells_the_region_it_pays_in(
+    product: str, region: str, matches: bool
+) -> None:
+    from app.modules.catalog.regions import source_matches_options
+
+    params = {"product": product, "plan": "p1"}
+    assert source_matches_options(params, {"plan": "p1", "region": region}) is matches
+    # with the country named it is simply compared, for every product
+    assert source_matches_options(
+        {**params, "payment_country": region}, {"plan": "p1", "region": region}
+    )
+    assert not source_matches_options(
+        {**params, "payment_country": "PH"}, {"plan": "p1", "region": region}
+    )
+
+
+def test_the_region_priced_products_are_the_ones_with_per_region_prices() -> None:
+    """The guard above reads this tuple; a product added to it without per-region prices would
+    refuse perfectly good sources, and one left out would sell the wrong region's price."""
+    assert dr.REGIONAL_PRODUCTS == ("gpt", "gemini")
+    assert set(dr.REGIONAL_PRODUCTS) <= set(DIRECT_PRODUCTS)
