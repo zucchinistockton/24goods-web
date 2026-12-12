@@ -20,6 +20,7 @@ from app.suppliers.base import (
     dec,
     job_idempotency_key,
 )
+from app.suppliers.direct_credential import DIRECT_PRODUCTS
 from app.suppliers.manual import NEEDS_MANUAL, ManualSupplier
 from app.suppliers.mock import MockSupplier
 from app.suppliers.registry import SupplierConfigError, build_supplier, load_secrets
@@ -569,8 +570,9 @@ async def test_probe_green():
     assert report.ok and report.auth_ok and report.ip_allowed
     assert report.permissions == {"direct": True, "cards": True}
     assert report.balance is not None and report.balance.spendable == Decimal("12.34")
-    # gpt: go + plus; claude: pro + max_5x; grok: premium_monthly (super disabled)
-    assert report.purchasable_plans == 5
+    # gpt: go + plus; claude: pro + max_5x; grok: premium_monthly (super disabled);
+    # gemini: ai_plus_monthly + ai_pro_monthly
+    assert report.purchasable_plans == 7
     assert report.card_products == 2  # MOCK03 is disabled
     d = report.as_dict()
     assert d["spendable_balance"] == "12.34" and d["currency"] == "USD"
@@ -587,7 +589,10 @@ async def test_probe_allowlist_and_auth_failures():
 
 async def test_probe_degraded_when_direct_permission_missing():
     mock = MockZovo()
-    mock.force("/gpt-direct/plans", "403_access_denied", times=3)
+    # the probe reads the plans of every direct product and keeps the permission only if none of
+    # them answered, so the refusal has to cover all of them (times=3 passed while there were
+    # three products and silently stopped testing anything when the fourth arrived)
+    mock.force("/gpt-direct/plans", "403_access_denied", times=len(DIRECT_PRODUCTS))
     r = await _supplier(mock).probe()
     assert not r.ok and r.balance is not None
     assert r.permissions["direct"] is False and r.permissions["cards"] is True
